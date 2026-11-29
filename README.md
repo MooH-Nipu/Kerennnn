@@ -1,18 +1,60 @@
 # soc-toolbox (Charlie kerennnn)
 
-React + Vite single-page app (entry `index.html` → `src/main.tsx`, base styles in `styles.css`) plus Express routes under `api/`. VirusTotal and correlation features call same-origin `/api/*` from the browser.
+<p align="center">
+  <strong>SOC Analyst Toolbox — IOC correlation, scan merging, IR case workspace</strong><br>
+  Built by SOC analysts, for SOC analysts.
+</p>
 
-## Copyright
+A self-hosted SOC toolbox: single-page React frontend (Vite + TypeScript) with an Express API under `api/`. Correlates IOCs across VirusTotal, AbuseIPDB, Abuse.ch/URLhaus, OTX, and URLScan.io with weighted verdict scoring, plus scan merging, team-filter management, and an IR case workspace. All threat-intel credentials stay server-side; the browser only talks to same-origin `/api/*` routes.
 
-© 2026 Febry Alvian. All rights reserved. See [LICENSE](LICENSE).
-Private project — copying, modification, or distribution prohibited without
-written permission. Licensing inquiries: febryalvianjulianto@gmail.com
+## Features
 
-## Deploy
+- **IOC correlation** — IP / domain / hash lookup across 5 threat-intel sources with configurable trust weights and risk-factor bonuses; GeoIP (ipinfo / keyless fallback) and RDAP enrichment as context-only
+- **Scan merger** — merge multi-source scan exports (DCI, CTBC, BPRKS, PAC CSV) into one view, 20k IP cap per batch
+- **IR case workspace** — case notes, IOC tracking, events, dev scope per investigation
+- **Team filter management** — PAC/CHARLIE client IP scoping with immutable audit trails
+- **API keys** — per-user keys with type restrictions for programmatic access
+- **Admin** — user management with roles, team access, and session revocation
 
-Production uses Docker on port `3000`. `dist/` is generated inside the multi-stage image and intentionally not tracked.
+## Architecture
 
-## Database (Supabase)
+```
+┌─────────────┐     same-origin      ┌──────────────────┐     service_role      ┌──────────┐
+│  React SPA  │ ───────────────────▶ │  Express API     │ ────────────────────▶ │ Supabase │
+│  (Vite/TS)  │      /api/* only     │  (server.js)     │   (bypasses RLS —     │ Postgres │
+└─────────────┘                      └──────────────────┤    auth enforced       └──────────┘
+                              ▲                         │    in handlers)
+     VT / AbuseIPDB / Abuse.ch │  ◀────────────────────┘
+     OTX / URLScan / RDAP / GeoIP      (outbound enrichment, server-side only)
+```
+
+- `server.js` — hardened Express server: security headers, CSP, auth middleware, rate limiting, request caps
+- `api/` — route handlers, one file per endpoint; shared primitives in `_auth.js`, `_ioc.js`, `_ratelimit.js`, `_webhook-security.js`
+- `src/` — React frontend (TypeScript, Vite)
+- `supabase/` — SQL migrations, applied in order (see Database below)
+
+## Getting started
+
+### Prerequisites
+
+- Docker + Docker Compose
+- A Supabase project (or any Postgres with the migrations applied)
+- Threat-intel API keys (VirusTotal at minimum)
+
+### Setup
+
+```bash
+git clone https://github.com/MooH-Nipu/Kerennnn.git
+cd Kerennnn
+cp .env.example .env
+cp .env.example .env.local
+# Edit .env.local with local secrets and overrides.
+docker compose up -d --build
+```
+
+App runs on port `3000`. For frontend-only development: `npm run dev` (Vite; API-backed workflows still require Docker Compose).
+
+### Database
 
 Apply SQL in this order:
 
@@ -129,13 +171,19 @@ Threat-intelligence credentials stay server-side. Frontend calls same-origin `/a
 CI runs lint → typecheck → tests → build → browser-suite discovery on every push/PR
 (see `.github/workflows/ci.yml`). Dev and production currently share Supabase, so only dev synthetic fixtures mutate data; production smoke is read-only.
 
-## Local development
+## Deploy
 
-Use `npm run dev` for the Vite frontend. API-backed workflows require Docker Compose and both env files:
+Production uses Docker on port `3000`. `dist/` is generated inside the multi-stage image and intentionally not tracked.
 
-```bash
-cp .env.example .env
-cp .env.example .env.local
-# Edit .env.local with local secrets and overrides.
-docker compose up -d --build
-```
+## Contributing
+
+Private project. Contributions are by invitation only — open an issue first if
+you have been granted access.
+
+## License
+
+Copyright © 2026 Febry Alvian. All rights reserved.
+
+This project is proprietary — see [LICENSE](LICENSE) for terms. Copying,
+modification, or distribution without written permission is prohibited.
+Licensing inquiries: febryalvianjulianto@gmail.com
