@@ -2,6 +2,12 @@
 
 React + Vite single-page app (entry `index.html` → `src/main.tsx`, base styles in `styles.css`) plus Express routes under `api/`. VirusTotal and correlation features call same-origin `/api/*` from the browser.
 
+## Copyright
+
+© 2026 Febry Alvian. All rights reserved. See [LICENSE](LICENSE).
+Private project — copying, modification, or distribution prohibited without
+written permission. Licensing inquiries: febryalvianjulianto@gmail.com
+
 ## Deploy
 
 Production uses Docker on port `3000`. `dist/` is generated inside the multi-stage image and intentionally not tracked.
