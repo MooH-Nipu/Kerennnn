@@ -57,6 +57,37 @@ describe('bulk IOC preview parser', () => {
     assert.equal(rows[0].normalized, 'evil.example');
   });
 
+  test('reads a pasted Kibana table row as its IOC-shaped tokens', async () => {
+    const { parseBulkIocs } = await parser();
+    const rows = parseBulkIocs('106.219.88.71\t1\n109.105.210.59  1\nd41d8cd98f00b204e9800998ecf8427e\tmalware.exe');
+    assert.deepEqual(rows.map(r => r.normalized), ['106.219.88.71', '109.105.210.59', 'd41d8cd98f00b204e9800998ecf8427e']);
+    assert.deepEqual(rows.map(r => r.type), ['ip', 'ip', 'hash']);
+    assert.deepEqual(rows.map(r => r.valid), [true, true, true]);
+    assert.equal(rows[0].original, '106.219.88.71\t1');
+  });
+
+  test('drops a filename next to a hash instead of reading it as a domain', async () => {
+    const { parseBulkIocs } = await parser();
+    const rows = parseBulkIocs('d41d8cd98f00b204e9800998ecf8427e  report.pdf');
+    assert.deepEqual(rows.map(r => [r.normalized, r.type]), [['d41d8cd98f00b204e9800998ecf8427e', 'hash']]);
+  });
+
+  test('keeps every indicator on a row that carries more than one', async () => {
+    const { parseBulkIocs } = await parser();
+    // Real paste: the count column was overwritten by a second IP.
+    const rows = parseBulkIocs('128.11.13.50  1.1.1.1\n140.213.15.227  1');
+    assert.deepEqual(rows.map(r => r.normalized), ['128.11.13.50', '1.1.1.1', '140.213.15.227']);
+    assert.ok(rows.every(r => r.valid && !r.duplicate));
+  });
+
+  test('a bare list of one IOC per line is unchanged by token splitting', async () => {
+    const { parseBulkIocs } = await parser();
+    const rows = parseBulkIocs('8.8.8.8\nexample.com\nd41d8cd98f00b204e9800998ecf8427e');
+    assert.deepEqual(rows.map(r => [r.normalized, r.type]), [
+      ['8.8.8.8', 'ip'], ['example.com', 'domain'], ['d41d8cd98f00b204e9800998ecf8427e', 'hash'],
+    ]);
+  });
+
   test('caps preview rows before scanning', async () => {
     const { parseBulkIocs, MAX_BULK_IOCS } = await parser();
     const rows = parseBulkIocs(Array.from({ length: MAX_BULK_IOCS + 10 }, (_, i) => `host${i}.example.com`).join('\n'));

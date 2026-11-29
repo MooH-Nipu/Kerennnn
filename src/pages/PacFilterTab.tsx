@@ -4,8 +4,7 @@ import { api } from '../lib/api';
 import { StatusMessage } from '../components/shared/StatusMessage';
 
 import { OutputBox } from '../components/shared/OutputBox';
-import { extractIOC, detectType } from '../lib/ioc';
-import { isPrivateIp } from '../lib/ipscope.mjs';
+import { extractIOCList, detectType } from '../lib/ioc';
 import type { CharlieFilterClient, Team } from '../types/api';
 
 const isIPv6 = (ip: string) => ip.includes(':');
@@ -13,6 +12,7 @@ const SIEM_PREVIEW_IPS = 100;
 
 const PRESET_FIELDS = [
   { label: 'data.real_ip', value: 'data.real_ip' },
+  { label: 'kibana.alert.threshold_result.terms.value', value: 'kibana.alert.threshold_result.terms.value' },
   { label: 'data.srcip',   value: 'data.srcip' },
   { label: 'source.ip',    value: 'source.ip' },
   { label: 'data.ip',      value: 'data.ip' },
@@ -148,24 +148,21 @@ export function PacFilterTab({ onCountChange, team, identity, canManageClients =
     if (!input.trim()) return [];
     return [...new Set(
       input.split('\n')
-        .map(s => extractIOC(s.trim()))
+        .flatMap(s => extractIOCList(s.trim()))
         .filter((s): s is string => !!s && detectType(s) === 'ip')
     )];
   }, [input]);
   const ipv6Ips = useMemo(() => parsedInputIps.filter(isIPv6), [parsedInputIps]);
   const ipv4Only = useMemo(() => parsedInputIps.filter(ip => !isIPv6(ip)), [parsedInputIps]);
-  // Private/reserved IPv4 never reaches the DB — excluded before the new/dup split.
-  const privateIps = useMemo(() => ipv4Only.filter(isPrivateIp), [ipv4Only]);
-  const publicIpv4 = useMemo(() => ipv4Only.filter(ip => !isPrivateIp(ip)), [ipv4Only]);
-  const newIps = useMemo(() => publicIpv4.filter(ip => !existingSet.has(ip)), [publicIpv4, existingSet]);
-  const dupIps = useMemo(() => publicIpv4.filter(ip => existingSet.has(ip)), [publicIpv4, existingSet]);
+  const newIps = useMemo(() => ipv4Only.filter(ip => !existingSet.has(ip)), [ipv4Only, existingSet]);
+  const dupIps = useMemo(() => ipv4Only.filter(ip => existingSet.has(ip)), [ipv4Only, existingSet]);
 
   // Delete preview: classify delete-input IPs as found-in-DB vs not-found
   const parsedDeleteIps = useMemo(() => {
     if (!deleteInput.trim()) return [];
     return [...new Set(
       deleteInput.split('\n')
-        .map(s => extractIOC(s.trim()))
+        .flatMap(s => extractIOCList(s.trim()))
         .filter((s): s is string => !!s && detectType(s) === 'ip')
     )];
   }, [deleteInput]);
@@ -338,7 +335,6 @@ export function PacFilterTab({ onCountChange, team, identity, canManageClients =
                 {newIps.length > 0 && <span className="pac-ip-badge pac-ip-badge--new">{newIps.length} new to save</span>}
                 {dupIps.length > 0 && <span className="pac-ip-badge pac-ip-badge--dup">{dupIps.length} already in DB</span>}
                 {ipv6Ips.length > 0 && <span className="pac-ip-badge pac-ip-badge--skip">IPv6 detected — will not be saved to DB</span>}
-                {privateIps.length > 0 && <span className="pac-ip-badge pac-ip-badge--private">Private IP detected — excluded from DB</span>}
               </div>
               <div className="pac-ip-chips">
                 {newIps.map(ip => (
@@ -349,9 +345,6 @@ export function PacFilterTab({ onCountChange, team, identity, canManageClients =
                 ))}
                 {ipv6Ips.map(ip => (
                   <span key={ip} className="pac-ip-chip pac-ip-chip--skip" title="IPv6 not supported">{ip}</span>
-                ))}
-                {privateIps.map(ip => (
-                  <span key={ip} className="pac-ip-chip pac-ip-chip--private" title="Private/reserved — excluded from DB">{ip}</span>
                 ))}
               </div>
             </div>

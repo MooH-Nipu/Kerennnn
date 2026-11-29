@@ -75,7 +75,8 @@ module.exports = async function handler(req, res) {
     return res.status(200).json({ ok: true, query: id || q, total: data.totalResults ?? results.length, results });
   } catch (e) {
     logApiUsage(req, { service: 'NVD', outcome: 'error', api_key: nvdKeyPrefix }).catch(() => {});
-    return res.status(502).json({ error: `Cannot reach NVD: ${e.message}` });
+    console.error('[cve] upstream failure:', e.message);
+    return res.status(502).json({ error: 'Cannot reach the upstream provider.', code: 'UPSTREAM_UNREACHABLE' });
   }
 };
 

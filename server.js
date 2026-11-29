@@ -5,6 +5,8 @@ const path = require('path');
 const { resolveTrustedClientIp } = require('./api/_clientip');
 
 const app = express();
+// Express advertises its own version on every response; no reason to help.
+app.disable('x-powered-by');
 const PORT = process.env.PORT || 3000;
 // Only loopback reverse proxy may supply X-Forwarded-For; direct clients cannot spoof req.ip.
 app.set('trust proxy', 'loopback');
@@ -45,12 +47,6 @@ app.use((_req, res, next) => {
 
 app.use(compression());
 
-// JSON body parsing — skip multipart so busboy handlers read the raw stream directly
-app.use((req, res, next) => {
-  if (req.is('multipart/form-data')) return next();
-  express.json({ limit: '10mb' })(req, res, next);
-});
-
 // In-memory per-IP rate limiter (100 req/min per IP, 200 burst)
 const rateLimitStore = new Map();
 const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -79,6 +75,30 @@ app.use('/api/', (req, res, next) => {
   next();
 });
 
+// JSON body parsing — skip multipart so busboy handlers read the raw stream directly.
+// 512kb is ample: the largest legitimate JSON body is a bulk IOC preview. This was
+// 10mb, and because it ran before the rate limiter, every unauthenticated request
+// could force the server to buffer and parse 10MB before being throttled.
+// Multipart is ALSO capped at the edge: JSON routes reject it in readJsonBody, and
+// without a ceiling here a Content-Type swap turned every pre-auth route into a
+// buffer-up-to-4MB request. Busboy handlers that need more re-parse from the stream.
+const MULTIPART_MAX_BYTES = 4 * 1024 * 1024;
+app.use((req, res, next) => {
+  if (req.is('multipart/form-data')) {
+    const len = Number.parseInt(req.headers['content-length'], 10);
+    if (Number.isFinite(len) && len > MULTIPART_MAX_BYTES) {
+      return res.status(413).json({ error: 'Request body too large.' });
+    }
+    let seen = 0;
+    req.on('data', (c) => {
+      seen += c.length;
+      if (seen > MULTIPART_MAX_BYTES) req.destroy(new Error('Multipart body too large'));
+    });
+    return next();
+  }
+  express.json({ limit: '512kb' })(req, res, next);
+});
+
 // API routes
 const { revalidateRequestIdentity } = require('./api/_auth');
 const { getSupabase } = require('./api/_supabase');
@@ -89,11 +109,20 @@ for (const [route, handler] of routes) {
   app.all(route, async (req, res) => {
     const unsupportedTeamFilterMethod = route === '/api/v1/team-filter' && !['GET', 'POST', 'DELETE', 'OPTIONS'].includes(req.method);
     const needsIdentity = req.method !== 'OPTIONS' && !unsupportedTeamFilterMethod;
-    if (needsIdentity && !identitySupabase && !['/api/health', '/api/auth/login', '/api/auth/logout'].includes(route)) {
-      return res.status(503).json({ error: 'Unable to validate current account.' });
+    // Contain handler failures. Without this an async throw becomes an unhandled
+    // rejection, and Node exits the process on those: one bad request would kill
+    // the API. The client gets a generic message; the cause stays in the log.
+    try {
+      if (needsIdentity && !identitySupabase && !['/api/health', '/api/auth/login', '/api/auth/logout'].includes(route)) {
+        return res.status(503).json({ error: 'Unable to validate current account.' });
+      }
+      if (needsIdentity && identitySupabase && !await revalidateRequestIdentity(req, res, identitySupabase)) return;
+      return await handler(req, res);
+    } catch (error) {
+      console.error(`[${req.method} ${route}] unhandled:`, error);
+      if (res.headersSent) return res.end();
+      return res.status(500).json({ error: 'Internal server error.', code: 'INTERNAL' });
     }
-    if (needsIdentity && identitySupabase && !await revalidateRequestIdentity(req, res, identitySupabase)) return;
-    return handler(req, res);
   });
 }
 
@@ -123,6 +152,16 @@ app.use(express.static(dist, {
 app.get('*', (_req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.sendFile(path.join(dist, 'index.html'));
+});
+
+// Last-resort guard. Node kills the process on an unhandled rejection, and a
+// single stray promise would take the whole API down; log and keep serving
+// instead. The per-route try/catch is the primary containment.
+process.on('unhandledRejection', (reason) => {
+  console.error('[server] unhandledRejection:', reason);
+});
+process.on('uncaughtException', (error) => {
+  console.error('[server] uncaughtException:', error);
 });
 
 app.listen(PORT, '0.0.0.0', () => {

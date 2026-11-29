@@ -2,7 +2,7 @@ const { extractIOC, detectType } = require('./_ioc');
 const { isCompleteCorrelationPayload } = require('./_correlation-cache');
 const { cacheTtlHours, isFreshCacheRow } = require('./_vt-cache-policy');
 const { getSupabase } = require('./_supabase');
-const { getVtKeys, getVtKeysForRequest, getVtAvailableKeyCount, getNextVtQuotaResetAt, getNextVtCooldownAt, markVtKeyRateLimited, markVtKeyQuotaExceeded, shouldTryNextVtKey, isVtKeyQuotaExceeded, isVtTemporaryRateLimit, isVtQuotaExceeded, isVtBadKey } = require('./_vtkeys');
+const { getVtKeys, getVtKeysForRequest, getVtAvailableKeyCount, getNextVtQuotaResetAt, getNextVtCooldownAt, markVtKeyRateLimited, markVtKeyQuotaExceeded, shouldTryNextVtKey, isVtKeyQuotaExceeded, isVtTemporaryRateLimit, isVtQuotaExceeded, isVtBadKey, hasVtDailyBudget, consumeVtDailyBudget } = require('./_vtkeys');
 const { httpGet } = require('./_http');
 const { requireAuth } = require('./_auth');
 const { logApiUsage } = require('./_usage');
@@ -50,8 +50,6 @@ module.exports = async function handler(req, res) {
   // Auth required: this endpoint spends the server's paid VirusTotal keys.
   if (!requireAuth(req, res)) return;
 
-  const apiKeys = getVtKeysForRequest();
-
   // ── Health check ──────────────────────────────
   if (req.query.health === '1') {
     // Counts only: key material/prefixes and runtime versions stay off this route.
@@ -62,8 +60,11 @@ module.exports = async function handler(req, res) {
     });
   }
 
+  // Key selection happens after the cache short-circuit below: a cached response
+  // must not pay for key rotation, which used to stat the state file per request.
+
   // ── Validation ────────────────────────────────
-  if (apiKeys.length === 0) {
+  if (getVtKeys().length === 0) {
     const configuredKeys = getVtKeys();
     const cooldownAt = getNextVtCooldownAt();
     if (configuredKeys.length && cooldownAt) {
@@ -157,16 +158,54 @@ module.exports = async function handler(req, res) {
 
   const vtUrl = urlMap[type];
 
+  // All keys unusable (cooling down or quota-exhausted) -> tell the caller before
+  // spending a rate-limit attempt. Selected here so cache hits never reach it.
+  const apiKeys = getVtKeysForRequest();
+  if (apiKeys.length === 0) {
+    const cooldownAt = getNextVtCooldownAt();
+    if (cooldownAt) {
+      const retryAfter = Math.max(1, Math.ceil((cooldownAt - Date.now()) / 1000));
+      res.setHeader('Retry-After', String(retryAfter));
+      return res.status(429).json({
+        error: {
+          code: 'VT_TEMPORARY_RATE_LIMIT',
+          message: 'All available VirusTotal API keys are temporarily rate-limited.',
+          retryable: true,
+        },
+      });
+    }
+    return res.status(429).json({
+      error: {
+        code: 'VT_QUOTA_EXHAUSTED',
+        message: 'All VirusTotal API keys exhausted their quota. Automatic retry disabled.',
+        retryable: false,
+      },
+    });
+  }
+
   // ── Try each key; on quota/rate-limit or bad key, auto-switch to next for this IOC ──
   if (!consumeScanBudget(req, res, 'vt')) return;
+  // Shared daily pool: without this the configured limit was display-only and the
+  // paid pool could be drained to zero before anyone noticed.
+  if (!hasVtDailyBudget()) {
+    return res.status(429).json({
+      error: {
+        code: 'VT_DAILY_POOL_EXHAUSTED',
+        message: 'The shared daily VirusTotal quota is exhausted. Retry after the UTC reset.',
+        retryable: false,
+      },
+    });
+  }
   let lastError = null;
   let rateLimitedCount = 0;
   let quotaExceededCount = 0;
   let badKeyCount = 0;
-  const keyAttempts = []; // debug: track what each key returned
 
   for (let i = 0; i < apiKeys.length; i++) {
     const keyPrefix = apiKeys[i].slice(0, 8) + '…';
+    // Every attempt is a real billed request, including the ones that fail on
+    // quota/rate-limit, so count it against the shared pool before sending.
+    consumeVtDailyBudget();
     try {
       const { status, data } = await httpGet(
         vtUrl,
@@ -182,14 +221,11 @@ module.exports = async function handler(req, res) {
         if (isVtQuotaExceeded(status, data)) {
           quotaExceededCount++;
           markVtKeyQuotaExceeded(apiKeys[i]);
-          keyAttempts.push({ key: keyPrefix, status, result: 'quota_exhausted' });
         } else if (isVtTemporaryRateLimit(status, data)) {
           rateLimitedCount++;
           markVtKeyRateLimited(apiKeys[i]);
-          keyAttempts.push({ key: keyPrefix, status, result: 'rate_limited' });
         } else if (isVtBadKey(status, data)) {
           badKeyCount++;
-          keyAttempts.push({ key: keyPrefix, status, result: 'bad_key' });
         }
         // Every failed attempt is a real outbound VT request: log it so the
         // dashboard pool count matches what VT actually consumed.
@@ -198,7 +234,6 @@ module.exports = async function handler(req, res) {
         logApiUsage(req, { service: 'VirusTotal', ioc_type: type, outcome: failOutcome, api_key: keyPrefix }).catch(() => {});
         continue;
       }
-      keyAttempts.push({ key: keyPrefix, status, result: 'ok' });
 
       // Inject meta so frontend knows cleaned IOC + type
       if (status === 200 && data.data) {
@@ -397,7 +432,6 @@ module.exports = async function handler(req, res) {
       }).catch(() => {});
       return res.status(status).json(data);
     } catch (err) {
-      keyAttempts.push({ key: keyPrefix, status: null, result: 'network_error', error: err?.message });
       lastError = err;
       continue;
     }
@@ -410,7 +444,6 @@ module.exports = async function handler(req, res) {
       error: {
         message: `All ${apiKeys.length} configured API key(s) are invalid or inactive. Check VT_API_KEY env vars.`,
       },
-      _debug: { keyAttempts },
     });
   }
 
@@ -424,7 +457,6 @@ module.exports = async function handler(req, res) {
         retryable: false,
         ...(resetAt ? { resetAt: new Date(resetAt).toISOString() } : {}),
       },
-      _debug: { keyAttempts },
     });
   }
 
@@ -437,7 +469,6 @@ module.exports = async function handler(req, res) {
         message: 'All available VirusTotal API keys are temporarily rate-limited.',
         retryable: true,
       },
-      _debug: { keyAttempts },
     });
   }
 
@@ -446,7 +477,6 @@ module.exports = async function handler(req, res) {
   logApiUsage(req, { service: 'VirusTotal', ioc_type: type, outcome: 'error' }).catch(() => {});
   return res.status(503).json({
     error: { message: `Cannot access VirusTotal: ${msg}` },
-    _debug: { keyAttempts },
   });
 };
 

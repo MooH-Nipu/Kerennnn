@@ -10,14 +10,17 @@ const EXACT_HOSTS = new Set([
   'outlook.office.com',
   'outlook.office365.com',
 ]);
-const HOST_SUFFIXES = ['.webhook.office.com', '.logic.azure.com'];
+// Suffix matches (e.g. *.webhook.office.com, *.logic.azure.com) were removed:
+// those zones have attacker-registerable tenants, so a wildcard turned the
+// authenticated outbound POST into an open callback primitive. Teams inbound
+// webhooks are all on the exact webhook.office.com host.
 
 function parseAllowedWebhookUrl(value) {
   let url;
   try { url = new URL(String(value || '')); } catch { return null; }
   const host = url.hostname.toLowerCase();
   if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
-  if (!EXACT_HOSTS.has(host) && !HOST_SUFFIXES.some(suffix => host.endsWith(suffix))) return null;
+  if (!EXACT_HOSTS.has(host)) return null;
   return url;
 }
 

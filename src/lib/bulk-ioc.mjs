@@ -28,6 +28,23 @@ function typeOf(value, original = '') {
   return null;
 }
 
+// Extra tokens on a row are usually a count or a file name ("hash  a.exe").
+// Drop the ones that are really filenames, or every pasted row grows a bogus
+// domain. Only applies to extra tokens: a lone line is judged as before.
+const FILE_EXT_RE = /\.(?:exe|dll|sys|bin|bat|cmd|ps1|msi|scr|jar|war|zip|rar|7z|gz|tgz|tar|pdf|docx?|xlsx?|pptx?|txt|log|csv|json|png|jpe?g|gif|svg|ico|mp[34]|avi|mov|mkv)$/i;
+
+// A pasted Kibana table row can carry the indicator plus a count/label, and may
+// even hold more than one indicator ("128.11.13.50  1.1.1.1"). Return every
+// IOC-shaped token so none is silently dropped; a line that already parses as a
+// single IOC stays one row.
+export function iocTokens(line) {
+  if (typeOf(normalize(line), line)) return [line];
+  const tokens = String(line ?? '')
+    .split(/[\s,;|]+/)
+    .filter(t => typeOf(normalize(t), t) && !FILE_EXT_RE.test(normalize(t)));
+  return tokens.length ? tokens : [line];
+}
+
 function jsonScalars(value, output = []) {
   if (Array.isArray(value)) value.forEach(item => jsonScalars(item, output));
   else if (value && typeof value === 'object') Object.values(value).forEach(item => jsonScalars(item, output));
@@ -71,27 +88,30 @@ export function parseBulkIocs(raw, format = 'text') {
   let values;
   try { values = candidates(bounded, format); }
   catch { return [{ id: '0-invalid', original: bounded.slice(0, 200), normalized: '', type: null, valid: false, duplicate: false, invalidReason: `Malformed ${format.toUpperCase()}`, selected: false }]; }
-  return values.slice(0, MAX_BULK_IOCS).map((original, index) => {
-    const normalized = normalize(original);
-    const type = typeOf(normalized, original);
-    const duplicate = !!type && seen.has(normalized);
-    if (type && !duplicate) seen.add(normalized);
-    const valid = type !== null;
-    const isDomain = type === 'domain' || type === 'url';
-    const selected = valid && !duplicate && selectedCount < MAX_SELECTED_IOCS && (!isDomain || selectedDomainCount < MAX_SELECTED_DOMAINS);
-    if (selected) {
-      selectedCount += 1;
-      if (isDomain) selectedDomainCount += 1;
-    }
-    return {
-      id: `${index}-${normalized || 'invalid'}`,
-      original,
-      normalized,
-      type,
-      valid,
-      duplicate,
-      invalidReason: valid ? '' : 'Unsupported or invalid IOC',
-      selected,
-    };
+  return values.slice(0, MAX_BULK_IOCS).flatMap((original, index) => {
+    // One pasted row may yield several indicators ("128.11.13.50  1.1.1.1").
+    return iocTokens(original).map((candidate, tokenIndex) => {
+      const normalized = normalize(candidate);
+      const type = typeOf(normalized, candidate);
+      const duplicate = !!type && seen.has(normalized);
+      if (type && !duplicate) seen.add(normalized);
+      const valid = type !== null;
+      const isDomain = type === 'domain' || type === 'url';
+      const selected = valid && !duplicate && selectedCount < MAX_SELECTED_IOCS && (!isDomain || selectedDomainCount < MAX_SELECTED_DOMAINS);
+      if (selected) {
+        selectedCount += 1;
+        if (isDomain) selectedDomainCount += 1;
+      }
+      return {
+        id: `${index}-${tokenIndex}-${normalized || 'invalid'}`,
+        original,
+        normalized,
+        type,
+        valid,
+        duplicate,
+        invalidReason: valid ? '' : 'Unsupported or invalid IOC',
+        selected,
+      };
+    });
   });
 }

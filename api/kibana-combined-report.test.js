@@ -175,6 +175,23 @@ test('PAC aggregated (Lens) export maps rule and severity despite the value-limi
   assert.ok(!rows.some(r => r.includes('N/A')), 'no field falls back to N/A');
 });
 
+test('PAC threshold-rule export reads kibana.alert.threshold_result.terms.value as Event', async () => {
+  const PAC_CSV = [
+    '"Top 500 values of kibana.alert.threshold_result.terms.value","Top 3 values of kibana.alert.severity","Count of records"',
+    '"Multiple failed logins from same source",high,12',
+  ].join('\r\n');
+  const res = await run({
+    fields: { report_date: '2026-11-24', shift_name: 'Pagi', default_alarm_time: '07:00' },
+    files: { pac: { filename: 'pac.csv', content: `\ufeff${PAC_CSV}` } },
+  });
+  assert.equal(res.statusCode, 200);
+  const sheet = (await loadSheets(res.body)).getWorksheet('PAC');
+  const row = sheet.getRow(2).values.slice(1);
+  assert.equal(row[1], 'Multiple failed logins from same source');
+  assert.equal(row[2], 'high');
+  assert.ok(!row.includes('N/A'), 'threshold field must not fall back to N/A');
+});
+
 test('missing every file still reports the supported inputs', async () => {
   const res = await run({ fields: { report_date: '2026-10-11' } });
   assert.equal(res.statusCode, 400);

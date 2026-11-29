@@ -1,7 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { api } from '../lib/api';
-import { extractIOC, detectType } from '../lib/ioc';
-import { isPrivateIp } from '../lib/ipscope.mjs';
+import { extractIOCList, detectType } from '../lib/ioc';
 import type { Team } from '../types/api';
 
 const CHUNK = 40;
@@ -88,11 +87,8 @@ export function useMergerDb(team: Team, identity: string, clientCode?: string, e
     activeOperations.current += 1;
 
     try {
-      const lines = rawInput.split('\n').map(s => extractIOC(s)).filter(s => s && detectType(s) === 'ip' && !s.includes(':'));
-      // Private/reserved IPs are excluded client-side too; the API gate is the real
-      // boundary, this just keeps them out of the progress count and payload.
-      const publicLines = lines.filter(ip => !isPrivateIp(ip));
-      const unique = [...new Set(publicLines)];
+      const lines = rawInput.split('\n').flatMap(s => extractIOCList(s)).filter(s => s && detectType(s) === 'ip' && !s.includes(':'));
+      const unique = [...new Set(lines)];
       const existing = new Set(items.map(i => i.ip));
       const toPost = unique.filter(ip => !existing.has(ip));
 

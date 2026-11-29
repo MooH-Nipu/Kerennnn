@@ -77,7 +77,9 @@ describe('VT quota failover contract', () => {
     const d = new Date();
     assert.equal(res.body.error.resetAt, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)).toISOString());
     assert.equal(res.headers['Retry-After'], undefined);
-    assert.equal(res.body._debug.keyAttempts.length, 6);
+    // Key prefixes and per-key results must never reach the client: they disclose
+    // pool composition to any authenticated user. Detail goes to the server log.
+    assert.equal(res.body._debug, undefined);
   });
 
   test('exhausted plus invalid keys still disable automatic retry', async () => {

@@ -60,6 +60,7 @@ module.exports = async function handler(req, res) {
     });
   } catch (e) {
     logApiUsage(req, { service: 'crt.sh', ioc_type: 'domain', outcome: 'error' }).catch(() => {});
-    return res.status(502).json({ error: `Cannot reach crt.sh: ${e.message}` });
+    console.error('[crt] upstream failure:', e.message);
+    return res.status(502).json({ error: 'Cannot reach the upstream provider.', code: 'UPSTREAM_UNREACHABLE' });
   }
 };

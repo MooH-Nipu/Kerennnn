@@ -42,6 +42,8 @@ const EOD_SEVERITY_CANDIDATES = [
 
 const RULE_CANDIDATES = [
   BPRKS_PAC_RULE,
+  'Top values of kibana.alert.threshold_result.terms.value',
+  'kibana.alert.threshold_result.terms.value',
   'Top values of kibana.alert.rule.name',
   'kibana.alert.rule.name: Descending',
   'Rule Name',
@@ -49,6 +51,7 @@ const RULE_CANDIDATES = [
 ];
 const SEV_CANDIDATES = [
   BPRKS_PAC_SEV,
+  'Top values of kibana.alert.severity',
   'kibana.alert.severity: Descending',
   'signal.rule.severity: Descending',
   'Severity',
@@ -106,12 +109,16 @@ function sniffDelimiter(sample) {
   return semi > commas ? ';' : ',';
 }
 
+// A 12MB CSV is ~290k rows and costs >1.5GB to materialise; the workbook is built
+// fully in memory, so bound the row count before any row objects exist.
+const MAX_CSV_ROWS = 20000;
+
 function parseCsvBuffer(buf) {
   if (!buf || !buf.length) return [];
   const text = buf.toString('utf8');
   if (!text.trim()) return [];
   const delimiter = sniffDelimiter(text.slice(0, 2048));
-  return parse(text, {
+  const rows = parse(text, {
     columns: true,
     skip_empty_lines: true,
     delimiter,
@@ -119,6 +126,10 @@ function parseCsvBuffer(buf) {
     bom: true,
     trim: true,
   });
+  if (rows.length > MAX_CSV_ROWS) {
+    throw new Error(`CSV has ${rows.length} rows; the limit is ${MAX_CSV_ROWS} per file.`);
+  }
+  return rows;
 }
 
 /**
@@ -261,9 +272,12 @@ function parseMultipart(req) {
   return new Promise((resolve, reject) => {
     const fields = {};
     const files = {};
+    // Bounded parsing: busboy's defaults are parts/fields = Infinity and
+    // fieldSize = 1MB, so without these an authenticated caller streams
+    // unlimited parts into memory before auth even matters.
     const bb = busboy({
       headers: req.headers,
-      limits: { fileSize: 12 * 1024 * 1024, files: 8 },
+      limits: { parts: 12, fields: 6, fieldSize: 8 * 1024, files: 4, fileSize: 12 * 1024 * 1024 },
     });
 
     bb.on('file', (name, file) => {

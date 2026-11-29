@@ -24,7 +24,7 @@ function httpGet(url, headers = {}, opts = {}) {
         try {
           resolve({ status: res.statusCode, data: JSON.parse(body) });
         } catch {
-          reject(new Error('Failed to parse response: ' + body.slice(0, 200)));
+          reject(new Error('Upstream response was not valid JSON'));
         }
       });
     });
@@ -56,7 +56,7 @@ function httpPost(url, postBody, headers = {}, opts = {}) {
           try {
             resolve({ status: res.statusCode, data: JSON.parse(body) });
           } catch {
-            reject(new Error('Failed to parse response: ' + body.slice(0, 200)));
+            reject(new Error('Upstream response was not valid JSON'));
           }
         });
       }

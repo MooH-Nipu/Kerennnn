@@ -65,6 +65,7 @@ test('stale clean cache refreshes to malicious and invalidates correlation', asy
       markVtKeyQuotaExceeded() {}, shouldTryNextVtKey: () => false,
       isVtKeyQuotaExceeded: () => false, isVtTemporaryRateLimit: () => false,
       isVtQuotaExceeded: () => false, isVtBadKey: () => false,
+      hasVtDailyBudget: () => true, consumeVtDailyBudget() {},
     });
     mockModule(modulePaths[4], { logApiUsage: async () => {} });
     mockModule(modulePaths[5], { logIpScan: async () => {} });

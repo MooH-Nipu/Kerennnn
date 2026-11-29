@@ -6,14 +6,30 @@ const { serverError } = require('../_errors');
 const ASSIGNABLE_ROLES = ['admin', 'soc_lead', 'l1', 'l2'];
 const VALID_TEAMS = ['PAC', 'CHARLIE'];
 
-// The L2 tier manages analysts, not the admin tier. Without this an L2 account
-// could mint an admin, reset an admin password, or delete an admin.
+// Tier ordering. A role may only manage accounts strictly below its own tier, so
+// an L2 cannot reset an SOC Lead's password or rename the account just because the
+// only protected role used to be 'admin'. Equal-tier edits are allowed for admins
+// only, which keeps "admin manages admins" working while blocking l2 -> soc_lead.
+const ROLE_TIER = { admin: 3, soc_lead: 2, l2: 1, l1: 0 };
+
+function tierOf(role) {
+  return Object.prototype.hasOwnProperty.call(ROLE_TIER, role) ? ROLE_TIER[role] : -1;
+}
+
 function canAssignRole(actorRole, role) {
-  return actorRole === 'admin' || role !== 'admin';
+  if (actorRole === 'admin') return true;
+  const actorTier = tierOf(actorRole);
+  const targetTier = tierOf(role);
+  if (actorTier < 0 || targetTier < 0) return false;
+  return targetTier < actorTier;
 }
 
 function canManageTarget(actorRole, targetRole) {
-  return actorRole === 'admin' || targetRole !== 'admin';
+  if (actorRole === 'admin') return true;
+  const actorTier = tierOf(actorRole);
+  const targetTier = tierOf(targetRole);
+  if (actorTier < 0 || targetTier < 0) return false;
+  return targetTier < actorTier;
 }
 
 async function loadTargetRole(supabase, id) {
@@ -80,6 +96,8 @@ module.exports = async function handler(req, res) {
     try { teamAccess = sanitizeTeamAccess(body?.teamAccess, true); }
     catch (error) { return res.status(400).json({ error: error.message }); }
     if (!username || !password || !role) return res.status(400).json({ error: 'Missing username, password, or role.' });
+    // Match the login-side cap: usernames feed lockout keys and login_attempts.
+    if (username.length > 64) return res.status(400).json({ error: 'Username too long (max 64 characters).' });
     if (!ASSIGNABLE_ROLES.includes(role)) return res.status(400).json({ error: 'Invalid role.' });
     if (!canAssignRole(req.auth.role, role)) return res.status(403).json({ error: 'Only admins can assign the admin role.' });
     const passwordHash = await bcrypt.hash(password, 12);
@@ -102,6 +120,7 @@ module.exports = async function handler(req, res) {
     if (!id) return res.status(400).json({ error: 'Missing id.' });
     if (!role && !password && username == null && !hasTeamAccess) return res.status(400).json({ error: 'Provide username, role, team access, or password to update.' });
     if (username != null && !username) return res.status(400).json({ error: 'Username cannot be empty.' });
+    if (username != null && username.length > 64) return res.status(400).json({ error: 'Username too long (max 64 characters).' });
     if (role && !ASSIGNABLE_ROLES.includes(role)) return res.status(400).json({ error: 'Invalid role.' });
     if (role && !canAssignRole(req.auth.role, role)) return res.status(403).json({ error: 'Only admins can assign the admin role.' });
     if (id === req.auth.userId && role && role !== req.auth.role) return res.status(400).json({ error: 'Cannot change your own role.' });

@@ -1,6 +1,22 @@
 import type { IocType } from '../types/vt';
 
 export function extractIOC(raw: string): string {
+  return extractIOCList(raw)[0] ?? normalizeLine(raw);
+}
+
+// Every IOC-shaped token on one line, so a pasted Kibana row that carries more
+// than one indicator ("128.11.13.50  1.1.1.1") does not silently drop the rest.
+// Extra tokens that are really filenames ("hash  a.exe") are dropped.
+export function extractIOCList(raw: string): string[] {
+  const whole = normalizeLine(raw);
+  if (detectType(whole)) return [whole];
+  return String(raw ?? '')
+    .split(/[\s,;|]+/)
+    .map(normalizeLine)
+    .filter(t => t && detectType(t) && !FILE_EXT_RE.test(t));
+}
+
+function normalizeLine(raw: string): string {
   let s = String(raw ?? '').trim();
   s = s.replace(/^\[|\]$/g, '');
   s = s.replace(/^hxxps?/i, 'https');
@@ -36,10 +52,11 @@ export function parseIocList(raw: string): Array<{ ioc: string; type: IocType }>
   const seen = new Set<string>();
   const results: Array<{ ioc: string; type: IocType }> = [];
   for (const line of raw.split('\n')) {
-    const ioc = extractIOC(line);
-    if (!ioc || seen.has(ioc)) continue;
-    seen.add(ioc);
-    results.push({ ioc, type: detectType(ioc) });
+    for (const ioc of extractIOCList(line)) {
+      if (!ioc || seen.has(ioc)) continue;
+      seen.add(ioc);
+      results.push({ ioc, type: detectType(ioc) });
+    }
   }
   return results.filter(r => r.type !== null);
 }

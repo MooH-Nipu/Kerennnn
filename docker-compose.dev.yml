@@ -7,7 +7,11 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "${KERENNNN_DEV_PORT:-3002}:3000"
+      # Loopback by default: the published port NATs every client to the bridge
+      # gateway, which used to make the app's proxy trust model spoofable and
+      # put plaintext-HTTPS cookies on the LAN. Set KERENNNN_DEV_BIND to 0.0.0.0
+      # only when LAN access is intended (and put TLS in front of it).
+      - "${KERENNNN_DEV_BIND:-127.0.0.1}:${KERENNNN_DEV_PORT:-3002}:3000"
     env_file:
       - .env
       - .env.local
@@ -26,6 +30,11 @@ services:
     cap_drop:
       - ALL
     pids_limit: 256
+    # The API builds Excel workbooks in memory; without a ceiling one request can
+    # OOM the host and take every other container with it.
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 2
     restart: unless-stopped
 
 volumes:

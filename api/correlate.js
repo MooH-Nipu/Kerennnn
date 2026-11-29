@@ -430,10 +430,20 @@ function calcConfidenceWithFloors(results, factors) {
 // JSON POST. Fire-and-forget — never blocks or fails the scan response.
 const ALERT_THRESHOLD = 70;
 
+// Neutralise Slack mrkdwn / Discord markdown / Teams HTML in alert bodies.
+// Factor messages interpolate RIR/ASN-controlled strings (ISP, org, registrar),
+// so raw `<...>` renders as live mentions (@channel) and phishing links.
+function escapeAlertText(s) {
+  return String(s ?? '')
+    .replace(/[<>&]/g, c => ({ '<': '‹', '>': '›', '&': '＆' }[c]))
+    .replace(/[*_`~|]/g, c => `\\${c}`)
+    .slice(0, 200);
+}
+
 function buildAlertText(ioc, type, confidence, factors, resultUrl) {
-  const top = (factors || []).slice(0, 3).map(f => `• ${f.message}`).join('\n');
+  const top = (factors || []).slice(0, 3).map(f => `• ${escapeAlertText(f.message)}`).join('\n');
   return `🚨 MALICIOUS IOC detected (${confidence}%)\n` +
-    `${String(type).toUpperCase()}: ${ioc}` +
+    `${String(type).toUpperCase()}: ${escapeAlertText(ioc)}` +
     (top ? `\n${top}` : '') +
     (resultUrl ? `\n${resultUrl}` : '');
 }
@@ -480,6 +490,23 @@ async function fireAlertWebhook(url, ioc, type, confidence, factors) {
 // Resolve the webhook to fire for this request: the scanning user's own webhook
 // (from user_webhooks) takes precedence; otherwise fall back to a global
 // ALERT_WEBHOOK_URL env. The per-user min_confidence overrides ALERT_THRESHOLD.
+// Alert suppression: ?refresh=1 skips the cache, so without this the same IOC
+// re-fired the user's webhook on every request (no dedupe existed anywhere).
+// Keyed per user+IOC with a fixed window; kept in-process like the scan budget.
+const ALERT_SUPPRESS_MS = 60 * 60 * 1000; // 1h
+const recentAlerts = new Map();
+
+function shouldSuppressAlert(userId, ioc, now = Date.now()) {
+  const key = `${userId || '-'}:${ioc}`;
+  if (recentAlerts.size > 5000) {
+    for (const [k, at] of recentAlerts) if (now - at > ALERT_SUPPRESS_MS) recentAlerts.delete(k);
+  }
+  const last = recentAlerts.get(key);
+  if (last && now - last < ALERT_SUPPRESS_MS) return true;
+  recentAlerts.set(key, now);
+  return false;
+}
+
 async function maybeFireAlert(req, ioc, type, confidence, factors) {
   let url = null;
   let threshold = ALERT_THRESHOLD;
@@ -503,6 +530,7 @@ async function maybeFireAlert(req, ioc, type, confidence, factors) {
   }
   if (!url && process.env.ALERT_WEBHOOK_URL) url = process.env.ALERT_WEBHOOK_URL;
   if (!url || !(confidence >= threshold)) return;
+  if (shouldSuppressAlert(userId, ioc)) return;
   await fireAlertWebhook(url, ioc, type, confidence, factors);
 }
 

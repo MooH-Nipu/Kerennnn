@@ -21,6 +21,11 @@ services:
     cap_drop:
       - ALL
     pids_limit: 256
+    # The API builds Excel workbooks in memory; without a ceiling one request can
+    # OOM the host. Mirrors docker-compose.dev.yml.
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 2
     restart: unless-stopped
 
 volumes:

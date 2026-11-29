@@ -1,5 +1,5 @@
 const bcrypt = require('bcryptjs');
-const { buildSetCookie, makeSessionToken, readJsonBody } = require('../_auth');
+const { buildSetCookie, makeSessionToken, readJsonBody, getSessionTtlSeconds } = require('../_auth');
 const { getSupabase } = require('../_supabase');
 const {
   getClientIp,
@@ -28,7 +28,9 @@ module.exports = async function handler(req, res) {
 
   const username = body && typeof body.username === 'string' ? body.username.trim() : '';
   const password = body && typeof body.password === 'string' ? body.password : '';
-  if (!username || !password) {
+  // app_users usernames are short; rejecting long input here keeps oversized
+  // strings out of lockout keys, login_attempts rows and bcrypt work entirely.
+  if (!username || !password || username.length > 64) {
     return res.status(400).json({ error: 'Missing username or password.' });
   }
 
@@ -50,7 +52,7 @@ module.exports = async function handler(req, res) {
 
   const { data: user } = await supabase
     .from('app_users')
-    .select('id, username, password_hash, role, team_access')
+    .select('id, username, password_hash, role, team_access, session_version')
     .eq('username', username)
     .single();
 
@@ -65,9 +67,14 @@ module.exports = async function handler(req, res) {
 
   await recordLoginAttempt(supabase, username, ip, true);
 
-  const ttlSec = 60 * 60 * 8; // 8 hours
+  // Honour SESSION_TTL_MINUTES: this used to hard-code 8h, so lowering the TTL
+  // only affected the refresh path and never the cookie issued at login.
+  const ttlSec = getSessionTtlSeconds();
+  // `ver` must match app_users.session_version or the wrapper rejects the session
+  // immediately (that is the revocation mechanism).
+  const ver = Number.isFinite(Number(user.session_version)) ? Number(user.session_version) : 0;
   const token = makeSessionToken(
-    { userId: user.id, role: user.role, username: user.username, teamAccess: user.team_access },
+    { userId: user.id, role: user.role, username: user.username, teamAccess: user.team_access, ver },
     secret,
     ttlSec
   );

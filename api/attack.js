@@ -75,7 +75,8 @@ module.exports = async function handler(req, res) {
     techniques = await getTechniques();
   } catch (e) {
     logApiUsage(req, { service: 'ATT&CK', outcome: 'error' }).catch(() => {});
-    return res.status(502).json({ error: `Cannot load ATT&CK data: ${e.message}` });
+    console.error('[attack] upstream failure:', e.message);
+    return res.status(502).json({ error: 'Cannot load ATT&CK data.', code: 'UPSTREAM_UNREACHABLE' });
   }
   logApiUsage(req, { service: 'ATT&CK', outcome: 'ok' }).catch(() => {});
 

@@ -52,3 +52,19 @@ describe('normalizeIpLine', () => {
     assert.equal(normalizeIpLine('not-an-ip'), null);
   });
 });
+
+describe('oversized input is rejected before it can cost provider calls', () => {
+  test('extractIOC drops strings beyond the ceiling', () => {
+    assert.equal(extractIOC('a'.repeat(2049)), '');
+    assert.equal(extractIOC('a'.repeat(2048)).length, 2048);
+  });
+
+  test('detectType rejects domains longer than RFC 1035 allows', () => {
+    const label = 'a'.repeat(63);
+    // 4 x 63 + 3 dots = 255 chars: syntactically domain-shaped, too long to be real.
+    const tooLong = [label, label, label, label].join('.');
+    assert.ok(tooLong.length > 253);
+    assert.equal(detectType(tooLong), null);
+    assert.equal(detectType([label, label, label].join('.')), 'domain');
+  });
+});

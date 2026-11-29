@@ -1,5 +1,4 @@
 const { normalizeIpLine } = require('./_ioc');
-const { isPrivateIp } = require('./_ipscope');
 const { requireCurrentRole, readJsonBody } = require('./_auth');
 const { getSupabase } = require('./_supabase');
 const { serverError } = require('./_errors');
@@ -7,6 +6,9 @@ const { getRoleContext } = require('./_tenancy');
 
 // Legacy PAC-only endpoint backed by canonical team_filter_ips storage.
 const VALID_ROLES = ['admin', 'soc_lead', 'pac', 'charlie', 'l1', 'l2'];
+// Per-request cap for bulk writes. Each IP costs a DB round-trip, so an unbounded
+// array is a cheap way to pin the event loop. Shared by the POST and DELETE paths.
+const MAX_IPS = 20000;
 
 /** ISO-8601 dengan offset WIB (+07:00) untuk kolom timestamptz (Postgres menyimpan momen absolut). */
 function currentUpdatedAtIsoWib() {
@@ -37,6 +39,26 @@ function mergerPasswordOk(req) {
   if (!expected) return true;
   const got = req.headers['x-merger-password'];
   return typeof got === 'string' && got === expected;
+}
+
+// This legacy route writes team_filter_ips directly, so it used to leave no trace
+// while the modern /api/v1/team-filter route audits every mutation. Same table,
+// same blast radius: route the mutation through the audited RPC.
+async function auditTeamFilter(supabase, req, operation, itemCount, detail = null) {
+  try {
+    await supabase.rpc('record_team_filter_event', {
+      p_actor_id: req.auth.userId,
+      p_request_id: String(req.headers?.['x-request-id'] || '') || null,
+      p_team: 'PAC',
+      p_operation: operation,
+      p_status: 'ok',
+      p_item_count: itemCount,
+      p_execution_time_ms: 0,
+      p_detail: detail,
+    });
+  } catch {
+    /* best-effort: auditing must not fail the mutation */
+  }
 }
 
 module.exports = async function handler(req, res) {
@@ -98,9 +120,14 @@ module.exports = async function handler(req, res) {
           .status(400)
           .json({ error: 'Body must include { items: [ ... ] } with at least one object.' });
       }
+      // Each unique IP costs one awaited INSERT plus a SELECT per 100, all serial.
+      // Unbounded, a 10MB body is ~600k sequential DB round-trips from one request.
+      // MAX_IPS matches the DELETE path's existing cap.
+      if (items.length > MAX_IPS) {
+        return res.status(400).json({ error: `Too many items (max ${MAX_IPS} per request).` });
+      }
 
       const errors = [];
-      const privateExcluded = [];
       /** @type {Map<string, { indices: number[], mergedPatch: Record<string, unknown> }>} */
       const byIp = new Map();
 
@@ -113,10 +140,6 @@ module.exports = async function handler(req, res) {
         const ip = normalizeIpLine(row.ip != null ? row.ip : row.ioc);
         if (!ip) {
           errors.push({ index: i, reason: 'missing or invalid ip/ioc' });
-          continue;
-        }
-        if (isPrivateIp(ip)) {
-          if (!privateExcluded.includes(ip)) privateExcluded.push(ip);
           continue;
         }
         const patch = { ...row };
@@ -174,16 +197,17 @@ module.exports = async function handler(req, res) {
         }
       }
 
+      if (saved.length) {
+        await auditTeamFilter(supabase, req, 'insert', saved.length, { route: 'scan-merger', skipped: skipped.length });
+      }
       return res.status(200).json({
         ok: true,
         saved,
         skipped,
         errors,
-        privateExcluded,
         savedCount: saved.length,
         skippedCount: skipped.length,
         errorCount: errors.length,
-        privateExcludedCount: privateExcluded.length,
         uniqueIpCount: byIp.size,
       });
     }
@@ -205,6 +229,7 @@ module.exports = async function handler(req, res) {
           .select('ip');
         if (error) return serverError(res, error, 'scan-merger DELETE (single)');
         const deletedCount = (delRows || []).length;
+        if (deletedCount) await auditTeamFilter(supabase, req, 'delete', deletedCount, { route: 'scan-merger' });
         return res.status(200).json({ ok: true, deleted: norm, deletedCount });
       }
 
@@ -217,7 +242,6 @@ module.exports = async function handler(req, res) {
 
       if (body && Array.isArray(body.ips) && body.ips.length) {
         const DELETE_IN_CHUNK = 500;
-        const MAX_IPS = 20000;
         const seen = new Set();
         const norms = [];
         for (const x of body.ips) {
@@ -245,6 +269,7 @@ module.exports = async function handler(req, res) {
           if (error) return serverError(res, error, 'scan-merger DELETE (batch)');
           deletedCount += (delRows || []).length;
         }
+        if (deletedCount) await auditTeamFilter(supabase, req, 'delete', deletedCount, { route: 'scan-merger', batch: true });
         return res.status(200).json({
           ok: true,
           deletedCount,
@@ -267,6 +292,7 @@ module.exports = async function handler(req, res) {
         .select('ip');
       if (error) return serverError(res, error, 'scan-merger DELETE');
       const deletedCount = (delRows || []).length;
+      if (deletedCount) await auditTeamFilter(supabase, req, 'delete', deletedCount, { route: 'scan-merger' });
       return res.status(200).json({ ok: true, deleted: norm, deletedCount });
     }
 

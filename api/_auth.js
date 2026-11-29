@@ -98,6 +98,10 @@ function makeSessionToken(payload, secret, ttlSeconds) {
   const inputAbs = payload && typeof payload.abs === 'number' ? payload.abs : null;
   const body = {
     ...payload,
+    // Session version lets a stolen cookie be revoked before its 24h hard expiry
+    // (logout-everywhere, password reset, suspected compromise). Compared against
+    // app_users.session_version in revalidateRequestIdentity.
+    ver: payload && Number.isFinite(payload.ver) ? payload.ver : 0,
     iat: now,
     exp: inputExp != null ? inputExp : now + ttl,
     abs: inputAbs != null ? inputAbs : now + getSessionAbsoluteSeconds(),
@@ -207,9 +211,14 @@ function validateCurrentIdentity(tokenAuth, dbUser, allowedRoles) {
 // the /api/v1 routes served by requireApiKey.
 const API_KEY_ROUTES = ['/api/v1/scan', '/api/v1/verdict', '/api/v1/me'];
 
+// Express matches routes case-insensitively, so /API/health reaches the same
+// handler as /api/health. This compare used req.path verbatim, so a differently
+// cased path fell through to "needs a cookie" and returned 401 (and every cased
+// /api/v1/* variant demanded a session instead of accepting its API key).
 function shouldRevalidateRoute(route) {
-  if (API_KEY_ROUTES.includes(route)) return false;
-  return !['/api/health', '/api/auth/login', '/api/auth/logout'].includes(route);
+  const p = String(route || '').toLowerCase();
+  if (API_KEY_ROUTES.includes(p)) return false;
+  return !['/api/health', '/api/auth/login', '/api/auth/logout'].includes(p);
 }
 
 async function revalidateRequestIdentity(req, res, supabase) {
@@ -217,19 +226,48 @@ async function revalidateRequestIdentity(req, res, supabase) {
   if (!requireAuth(req, res)) return false;
   const tokenExp = req.auth.exp || 0;
   const tokenAbs = req.auth.abs;
+  // session_version is selected separately and tolerated as missing: a database
+  // that has not run the security_rls_and_integrity migration must keep working
+  // (treated as version 0), and the main select must not fail because of it.
   const { data, error } = await supabase
     .from('app_users')
-    .select('id,username,role,team_access')
+    .select('id,username,role,team_access,session_version')
     .eq('id', req.auth.userId)
     .maybeSingle();
   if (error) {
+    // Retry without the optional column when the migration has not been applied.
+    if (/session_version/i.test(error.message || '')) {
+      const retry = await supabase
+        .from('app_users')
+        .select('id,username,role,team_access')
+        .eq('id', req.auth.userId)
+        .maybeSingle();
+      if (retry.error) {
+        res.status(503).json({ error: 'Unable to validate current account.' });
+        return false;
+      }
+      return finishIdentityRevalidation(req, res, retry.data, tokenExp, tokenAbs);
+    }
     res.status(503).json({ error: 'Unable to validate current account.' });
     return false;
   }
+  return finishIdentityRevalidation(req, res, data, tokenExp, tokenAbs);
+}
+
+function finishIdentityRevalidation(req, res, data, tokenExp, tokenAbs) {
   const result = validateCurrentIdentity(req.auth, data, ['admin', 'soc_lead', 'pac', 'charlie', 'l1', 'l2']);
   if (!result.ok) {
     res.setHeader('Set-Cookie', buildClearCookie());
     res.status(401).json({ error: 'Session account no longer exists.' });
+    return false;
+  }
+  // Revocation: a bumped session_version invalidates every issued cookie for this
+  // user. Missing column / null value reads as 0 so older databases still work.
+  const currentVer = Number.isFinite(Number(data?.session_version)) ? Number(data.session_version) : 0;
+  const tokenVer = Number.isFinite(Number(req.auth.ver)) ? Number(req.auth.ver) : 0;
+  if (tokenVer !== currentVer) {
+    res.setHeader('Set-Cookie', buildClearCookie());
+    res.status(401).json({ error: 'Session expired. Please sign in again.', reason: 'revoked' });
     return false;
   }
   req.auth = result.auth;
@@ -237,7 +275,7 @@ async function revalidateRequestIdentity(req, res, supabase) {
   const ttl = getSessionTtlSeconds();
   const now = Math.floor(Date.now() / 1000);
   if (ttl > 0 && tokenExp - now <= getSessionRefreshWindowSeconds()) {
-    const refreshed = makeSessionToken({ ...result.auth, abs: tokenAbs }, getAuthSecret(), ttl);
+    const refreshed = makeSessionToken({ ...result.auth, abs: tokenAbs, ver: currentVer }, getAuthSecret(), ttl);
     res.setHeader('Set-Cookie', buildSetCookie(refreshed, { maxAge: ttl }));
   }
   return true;
@@ -273,16 +311,31 @@ async function readJsonBody(req) {
   if (req.body != null && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
     return req.body;
   }
+  // Non-JSON content types (multipart/urlencoded/text) are never parsed here:
+  // express.json already skipped them, and buffering attacker-chosen encodings
+  // bypassed the 512KB JSON cap. JSON routes fail closed instead.
+  const ctype = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (ctype && ctype !== 'application/json') {
+    const err = new Error('Unsupported content type');
+    err.status = 415;
+    throw err;
+  }
   return new Promise((resolve, reject) => {
-    let raw = '';
+    const chunks = [];
+    let size = 0;
     req.on('data', (c) => {
-      raw += c;
-      if (raw.length > 2e6) req.destroy(new Error('Body too large'));
+      size += c.length;
+      if (size > 512 * 1024) {
+        req.destroy(new Error('Body too large'));
+        reject(new Error('Body too large'));
+        return;
+      }
+      chunks.push(c);
     });
     req.on('end', () => {
-      if (!raw.trim()) return resolve({});
+      if (!chunks.length) return resolve({});
       try {
-        resolve(JSON.parse(raw));
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       } catch (e) {
         reject(e);
       }
@@ -306,5 +359,6 @@ module.exports = {
   revalidateRequestIdentity,
   readJsonBody,
   normalizeTeamAccess,
+  getSessionTtlSeconds,
 };
 

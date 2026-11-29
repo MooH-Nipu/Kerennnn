@@ -34,11 +34,30 @@ test('loopback proxy peer is trusted', () => {
   );
 });
 
-test('docker bridge proxy peer is trusted', () => {
+test('docker bridge peer is NOT trusted by default', () => {
+  // Trusting 172.16/12 silently trusted the Docker bridge: every direct client
+  // NATs to the gateway there, so any of them could rotate its limiter identity.
   assert.equal(
     resolveTrustedClientIp({ peer: '172.18.0.4', header: '203.0.113.11', fallback: '172.18.0.4' }),
-    '203.0.113.11'
+    '172.18.0.4'
   );
+});
+
+test('docker bridge peer is trusted only when explicitly allowlisted', () => {
+  process.env.TRUSTED_PROXY_CIDRS = '172.18.0.0/16';
+  try {
+    assert.equal(
+      resolveTrustedClientIp({ peer: '172.18.0.4', header: '203.0.113.11', fallback: '172.18.0.4' }),
+      '203.0.113.11'
+    );
+    // Outside the configured range -> still untrusted.
+    assert.equal(
+      resolveTrustedClientIp({ peer: '172.19.0.4', header: '203.0.113.11', fallback: '172.19.0.4' }),
+      '172.19.0.4'
+    );
+  } finally {
+    delete process.env.TRUSTED_PROXY_CIDRS;
+  }
 });
 
 test('invalid or multi-value headers fall back', () => {

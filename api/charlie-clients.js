@@ -52,6 +52,12 @@ module.exports = async function handler(req, res) {
   }
 
   if (!await requireCurrentRole(req, res, supabase, ['admin', 'soc_lead', 'l2'])) return;
+  // Role alone is not enough: these mutate CHARLIE client filters, so a PAC-only
+  // lead or l2 must not be able to create or delete them. GET already enforces
+  // this; without the same check here, delete-by-guessed-code was reachable.
+  const { allowedTeams } = getRoleContext(req.auth.role, req.auth.teamAccess);
+  const canTouchCharlie = allowedTeams.includes('CHARLIE');
+  if (!canTouchCharlie) return res.status(403).json({ error: 'Charlie client access denied.' });
   let body;
   try { body = await readJsonBody(req); }
   catch { return res.status(400).json({ error: 'Invalid JSON body.' }); }

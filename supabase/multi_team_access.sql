@@ -38,6 +38,9 @@ declare
   actor_username text;
   target public.app_users%rowtype;
   clean_team_access text[];
+  target_role text;
+  actor_tier int;
+  target_tier int;
 begin
   select role, username into actor_role, actor_username
   from public.app_users where id = p_actor_id;
@@ -50,6 +53,23 @@ begin
   if p_operation = 'update' then
     perform 1 from public.app_users where id = p_target_id;
     if not found then raise exception 'user not found' using errcode = 'P0002'; end if;
+
+    -- Tier ordering, mirrored from api/admin/users.js. The API layer is the first
+    -- gate, but this function is callable by service_role from anywhere, so it must
+    -- not depend on the caller having run the handler checks. Without this an l2
+    -- could reset an soc_lead password or rename the account, because the previous
+    -- guard only protected the 'admin' role.
+    select role into target_role from public.app_users where id = p_target_id;
+    actor_tier := case actor_role when 'admin' then 3 when 'soc_lead' then 2 when 'l2' then 1 when 'l1' then 0 else -1 end;
+    target_tier := case target_role when 'admin' then 3 when 'soc_lead' then 2 when 'l2' then 1 when 'l1' then 0 else -1 end;
+    if actor_role <> 'admin' and target_tier >= actor_tier then
+      raise exception 'role cannot manage that account' using errcode = '42501';
+    end if;
+    if p_role is not null and actor_role <> 'admin' then
+      if (case p_role when 'admin' then 3 when 'soc_lead' then 2 when 'l2' then 1 when 'l1' then 0 else -1 end) >= actor_tier then
+        raise exception 'role cannot assign that role' using errcode = '42501';
+      end if;
+    end if;
   end if;
 
   if p_team_access is not null then
@@ -83,6 +103,14 @@ begin
     if p_target_id = p_actor_id then raise exception 'cannot delete own account' using errcode = '22023'; end if;
     select * into target from public.app_users where id = p_target_id;
     if target.id is null then raise exception 'user not found' using errcode = 'P0002'; end if;
+    -- Same tier rule as update: deleting an account is a takeover primitive too.
+    if actor_role <> 'admin' then
+      actor_tier := case actor_role when 'admin' then 3 when 'soc_lead' then 2 when 'l2' then 1 when 'l1' then 0 else -1 end;
+      target_tier := case target.role when 'admin' then 3 when 'soc_lead' then 2 when 'l2' then 1 when 'l1' then 0 else -1 end;
+      if target_tier >= actor_tier then
+        raise exception 'role cannot delete that account' using errcode = '42501';
+      end if;
+    end if;
     delete from public.app_users where id = p_target_id;
   else
     raise exception 'invalid user mutation' using errcode = '22023';

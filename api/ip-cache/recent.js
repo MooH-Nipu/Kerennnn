@@ -1,4 +1,5 @@
 const { getSupabase } = require('../_supabase');
+const { requireCurrentRole } = require('../_auth');
 const { serverError } = require('../_errors');
 const { firstQueryError } = require('./recent-query-errors');
 
@@ -69,6 +70,11 @@ module.exports = async function handler(req, res) {
       error: 'Supabase is not configured (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY).',
     });
   }
+
+  // This returns the global cross-user scan feed (IOC, verdict, counts, timeline).
+  // The dashboard tab is admin-tier in the UI; the API has to enforce that too,
+  // otherwise any l1 session reads everyone's telemetry by calling it directly.
+  if (!await requireCurrentRole(req, res, supabase, ['admin', 'l2'])) return;
 
   const limit = clampInt(req.query?.limit, 1, 50, 15);
   const ttlDays = 15;

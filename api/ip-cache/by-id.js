@@ -1,4 +1,5 @@
 const { getSupabase } = require('../_supabase');
+const { requireCurrentRole } = require('../_auth');
 const { serverError } = require('../_errors');
 
 function isUuid(v) {
@@ -21,6 +22,11 @@ module.exports = async function handler(req, res) {
       error: 'Supabase is not configured (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY).',
     });
   }
+
+  // Scan results are readable by the analyst roles: VtCard deep-links here right
+  // after a scan. The global aggregate feed is the admin-only surface
+  // (/api/ip-cache/recent), and a bare UUID is not enumerable from here.
+  if (!await requireCurrentRole(req, res, supabase, ['admin', 'soc_lead', 'pac', 'charlie', 'l1', 'l2'])) return;
 
   const id = req.query?.id;
   if (!isUuid(id)) return res.status(400).json({ error: 'Missing/invalid ?id= (uuid).' });

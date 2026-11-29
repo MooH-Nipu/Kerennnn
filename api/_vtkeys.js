@@ -14,6 +14,47 @@ let rrIndex = 0;
 const keyCooldownUntil = new Map();
 const keyQuotaResetAt = new Map();
 
+// Daily pool counter. VT_DAILY_QUOTA_TOTAL was previously only *reported* by
+// /api/admin/vt-quota; nothing enforced it, so the paid pool could be drained to
+// zero before anyone noticed. Counter is keyed by UTC day and persisted alongside
+// cooldown state so a restart does not hand out a fresh pool.
+let poolUsed = { day: '', used: 0 };
+
+function utcDayKey(date = new Date()) {
+  return date.toISOString().slice(0, 10);
+}
+
+function vtPoolLimit() {
+  const raw = Number.parseInt(process.env.VT_DAILY_QUOTA_TOTAL, 10);
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
+}
+
+/** True when the shared daily pool still has room. Unlimited when unset. */
+function hasVtDailyBudget() {
+  const limit = vtPoolLimit();
+  if (!limit) return true;
+  syncState();
+  if (poolUsed.day !== utcDayKey()) return true;
+  return poolUsed.used < limit;
+}
+
+/** Count one outbound VT call against the shared pool. */
+function consumeVtDailyBudget() {
+  const limit = vtPoolLimit();
+  if (!limit) return;
+  const day = utcDayKey();
+  if (poolUsed.day !== day) poolUsed = { day, used: 0 };
+  poolUsed.used += 1;
+  saveState();
+}
+
+function getVtPoolUsage() {
+  syncState();
+  const day = utcDayKey();
+  const used = poolUsed.day === day ? poolUsed.used : 0;
+  return { day, used, limit: vtPoolLimit() };
+}
+
 const VT_RATE_LIMIT_COOLDOWN_MS = 61_000; // 1s buffer over VT's 60s window
 
 /** ponytail: VT daily quota assumed to reset 00:00 UTC; if a key reports a
@@ -31,17 +72,47 @@ function stateFile() {
   return process.env.VT_KEY_STATE_FILE || '';
 }
 
+// syncState() used to read+parse the state file on every predicate call, and
+// getVtKeysForRequest() calls two predicates per key: 4 keys meant 12 blocking
+// readFileSync calls per request. Cache the parsed state and only re-read when the
+// file's mtime/size changes. The stat itself is cached for a second: cooldown state
+// does not need sub-second precision, and the stamp was the remaining syscall cost.
+const STATE_STAT_TTL_MS = 1000;
+let stateCache = { stamp: '', checkedAt: 0 };
+
+function readStamp(file) {
+  try {
+    const st = fs.statSync(file);
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return '';
+  }
+}
+
 function syncState() {
   const file = stateFile();
   if (!file) return;
+  const now = Date.now();
+  if (now - stateCache.checkedAt < STATE_STAT_TTL_MS) return;
+  stateCache.checkedAt = now;
+  const stamp = readStamp(file);
+  if (stamp === stateCache.stamp) return;
   try {
     const state = JSON.parse(fs.readFileSync(file, 'utf8'));
     keyCooldownUntil.clear();
     keyQuotaResetAt.clear();
     for (const [id, until] of Object.entries(state.cooldown || {})) keyCooldownUntil.set(id, Number(until));
     for (const [id, until] of Object.entries(state.quota || {})) keyQuotaResetAt.set(id, until === null ? nextUtcMidnight() : Number(until));
+    // Daily pool counter survives restarts; see consumeVtDailyBudget().
+    const pool = state.pool || null;
+    if (pool && typeof pool.day === 'string' && Number.isFinite(Number(pool.used))) {
+      poolUsed = { day: pool.day, used: Number(pool.used) };
+    }
+    stateCache.stamp = stamp;
   } catch (error) {
     if (error.code !== 'ENOENT') console.warn('[vt-keys] cannot read state:', error.message);
+    // Missing file is a valid empty state; remember it so we do not re-stat storm.
+    if (error.code === 'ENOENT') stateCache.stamp = stamp;
   }
 }
 
@@ -54,8 +125,13 @@ function saveState() {
     fs.writeFileSync(temp, JSON.stringify({
       cooldown: Object.fromEntries(keyCooldownUntil),
       quota: Object.fromEntries(keyQuotaResetAt),
+      pool: poolUsed,
     }), { mode: 0o600 });
     fs.renameSync(temp, file);
+    // Our own write changes the stamp; keep the cache in sync so the next
+    // syncState() does not re-read the file we just wrote.
+    stateCache.stamp = readStamp(file);
+    stateCache.checkedAt = Date.now();
   } catch (error) {
     console.warn('[vt-keys] cannot save state:', error.message);
   }
@@ -210,6 +286,9 @@ module.exports = {
   getNextVtCooldownAt,
   markVtKeyRateLimited,
   markVtKeyQuotaExceeded,
+  hasVtDailyBudget,
+  consumeVtDailyBudget,
+  getVtPoolUsage,
   isVtKeyCoolingDown,
   isVtKeyQuotaExceeded,
   getVtKeyQuotaResetAt,

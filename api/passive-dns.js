@@ -53,6 +53,7 @@ module.exports = async function handler(req, res) {
     return res.status(200).json({ ok: true, ioc, type, records: records.slice(0, 200) });
   } catch (e) {
     logApiUsage(req, { service: 'Passive DNS', ioc_type: type, outcome: 'error' }).catch(() => {});
-    return res.status(502).json({ error: `Cannot reach Passive DNS provider: ${e.message}` });
+    console.error('[passive-dns] upstream failure:', e.message);
+    return res.status(502).json({ error: 'Cannot reach the upstream provider.', code: 'UPSTREAM_UNREACHABLE' });
   }
 };

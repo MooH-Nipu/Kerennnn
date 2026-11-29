@@ -57,12 +57,21 @@ test('Dashboard cache summary counts follow selected time range', async () => {
     setHeader() {},
     status(code) { this.statusCode = code; return this; },
     json(payload) { this.payload = payload; return this; },
+    end() {},
   };
-  await handler({ method: 'GET', query: {
-    limit: '50',
-    from: '2026-08-25T00:00:00.000Z',
-    to: '2026-08-25T06:00:00.000Z',
-  } }, response);
+  // The handler now enforces the admin/l2 boundary that the dashboard tab always
+  // assumed, so the fixture must present a revalidated admin session.
+  const request = {
+    method: 'GET',
+    query: {
+      limit: '50',
+      from: '2026-08-25T00:00:00.000Z',
+      to: '2026-08-25T06:00:00.000Z',
+    },
+    auth: { userId: '00000000-0000-0000-0000-000000000001', role: 'admin' },
+    authCurrent: true,
+  };
+  await handler(request, response);
 
   assert.equal(response.statusCode, 200);
   assert.deepEqual(
