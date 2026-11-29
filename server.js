@@ -79,23 +79,9 @@ app.use('/api/', (req, res, next) => {
 // 512kb is ample: the largest legitimate JSON body is a bulk IOC preview. This was
 // 10mb, and because it ran before the rate limiter, every unauthenticated request
 // could force the server to buffer and parse 10MB before being throttled.
-// Multipart is ALSO capped at the edge: JSON routes reject it in readJsonBody, and
-// without a ceiling here a Content-Type swap turned every pre-auth route into a
-// buffer-up-to-4MB request. Busboy handlers that need more re-parse from the stream.
-const MULTIPART_MAX_BYTES = 4 * 1024 * 1024;
+const { multipartGuard } = require('./api/_bodylimit');
 app.use((req, res, next) => {
-  if (req.is('multipart/form-data')) {
-    const len = Number.parseInt(req.headers['content-length'], 10);
-    if (Number.isFinite(len) && len > MULTIPART_MAX_BYTES) {
-      return res.status(413).json({ error: 'Request body too large.' });
-    }
-    let seen = 0;
-    req.on('data', (c) => {
-      seen += c.length;
-      if (seen > MULTIPART_MAX_BYTES) req.destroy(new Error('Multipart body too large'));
-    });
-    return next();
-  }
+  if (req.is('multipart/form-data')) return multipartGuard(req, res, next);
   express.json({ limit: '512kb' })(req, res, next);
 });
 
