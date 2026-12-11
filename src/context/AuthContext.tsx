@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useReducer, useCallback, useEffect } from 'react';
 import type { Role, Team, TeamAccess } from '../types/api';
-import { api, type ApiError } from '../lib/api';
+import { api, setUnauthorizedHandler, type ApiError } from '../lib/api';
 import { formatApiError } from '../lib/utils';
 
 export interface AuthState {
@@ -95,7 +95,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await api.auth.me();
       dispatch({ type: 'CHECK_OK', role: res.role, username: res.username, access: res });
     } catch (err) {
-      const expired = err instanceof Error && (err as ApiError).status === 401;
+      // Only a rejected *presented* token is an expiry. A visitor holding no
+      // cookie also gets 401, and telling them "your session ended" on first
+      // load is wrong — _auth.js sends `reason` exactly in the rejected-token case.
+      const apiError = err as ApiError;
+      const expired = apiError?.status === 401 && typeof apiError.reason === 'string';
       dispatch({ type: 'CHECK_FAIL', expired });
     }
   }, []);
@@ -121,6 +125,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const clearError = useCallback(() => dispatch({ type: 'CLEAR_ERROR' }), []);
   const setActiveTeam = useCallback((team: Team) => dispatch({ type: 'SET_TEAM', team }), []);
+
+  // Any 401 from a data endpoint means the session is gone (expired, revoked,
+  // or the account was deleted). Flip to the login screen immediately instead
+  // of leaving the user on tabs whose every action fails.
+  useEffect(() => {
+    setUnauthorizedHandler(() => dispatch({ type: 'CHECK_FAIL', expired: true }));
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   useEffect(() => {
     checkAuth();

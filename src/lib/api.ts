@@ -9,6 +9,21 @@ export interface ApiError extends Error {
   code?: string;
   retryable?: boolean;
   resetAt?: string;
+  // 401 detail from _auth.js: 'expired' | 'bad_sig' | 'revoked' | ... Absent on a
+  // request that carried no cookie at all, which is "not signed in", not "expired".
+  reason?: string;
+}
+
+/**
+ * A 401 mid-session means the cookie was rejected (expired, revoked, or its
+ * account is gone). Throwing alone leaves the SPA rendering every tab while
+ * every request fails; AuthProvider registers a handler here so the app drops
+ * to the login screen. Login is exempt: a 401 there is just a bad password.
+ */
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -27,12 +42,13 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   const json = await res.json().catch(() => ({}));
-  const body = json as { error?: string | { message?: string; code?: string; retryable?: boolean; resetAt?: string }; message?: string; error_code?: string };
+  const body = json as { error?: string | { message?: string; code?: string; retryable?: boolean; resetAt?: string }; message?: string; error_code?: string; reason?: string };
   const e = body.error;
   if (!res.ok) {
     const err: ApiError = new Error(typeof e === 'string' ? e : e?.message || body.message || `HTTP ${res.status}`);
     err.status = res.status;
     err.code = body.error_code;
+    err.reason = body.reason;
     if (typeof e === 'object' && e) {
       err.code = e.code;
       err.retryable = e.retryable;
@@ -40,6 +56,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     }
     const ra = Number(res.headers.get('Retry-After'));
     if (Number.isFinite(ra) && ra > 0) err.retryAfter = ra;
+    if (res.status === 401 && !path.startsWith('/api/auth/login')) unauthorizedHandler?.();
     throw err;
   }
   return json as T;

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { expectNoHorizontalOverflow, installEnvSession, login, requiredEnv, stubTeamFilterReads } from './helpers';
+import { expectNoHorizontalOverflow, installEnvSession, installSession, login, requiredEnv, stubTeamFilterReads } from './helpers';
 
 const password = () => requiredEnv('E2E_AUTO_PASSWORD');
 
@@ -45,4 +45,40 @@ test('Charlie uses named client scope and never GENERAL / Legacy List', async ({
   await expect.poll(() => requests.some(request => request.team === 'CHARLIE' && request.client === selected)).toBe(true);
   expect(requests.some(request => request.team === 'CHARLIE' && !request.client)).toBe(false);
   await expectNoHorizontalOverflow(page);
+});
+
+test('a 401 on a data request returns the user to the login screen', async ({ page, context, baseURL }) => {
+  await installEnvSession(context, baseURL!, 'admin');
+  // The session check itself still succeeds; only the dashboard's data request
+  // is rejected, so this exercises the apiFetch 401 hook rather than checkAuth.
+  await page.route('**/api/admin/usage*', route => route.fulfill({
+    status: 401,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: 'Session expired. Please sign in again.', reason: 'expired' }),
+  }));
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText(/session ended automatically/i)).toBeVisible({ timeout: 15000 });
+});
+
+test('a revoked cookie on load lands on the login screen with the expiry notice', async ({ page, context, baseURL }) => {
+  await installSession(context, baseURL!, 'revoked.session.token');
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText(/session ended automatically/i)).toBeVisible({ timeout: 15000 });
+});
+
+test('a cold visit with no session is not told its session ended', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByText(/session ended automatically/i)).toHaveCount(0);
+});
+
+test('a rejected login stays on the form and is not reported as an expiry', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Username').fill(requiredEnv('E2E_AUTO_L1_USERNAME'));
+  await page.getByLabel('Password').fill('wrong-password-for-e2e');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.locator('.login-error')).toBeVisible();
+  await expect(page.getByText(/session ended automatically/i)).toHaveCount(0);
 });
