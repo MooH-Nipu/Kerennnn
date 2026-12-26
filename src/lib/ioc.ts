@@ -66,6 +66,32 @@ export function countryFlag(code: string): string {
   return String.fromCodePoint(...[...code.toUpperCase()].map(c => 0x1f1e6 - 65 + c.charCodeAt(0)));
 }
 
+export interface CountrySource {
+  source: string;
+  meta?: Record<string, string | number>;
+  error?: string;
+  skipped?: boolean;
+}
+
+// Country precedence: VT attributes first, then GeoIP/RIR (Enrichment), then
+// AbuseIPDB's countryCode — which still answers when VT's quota is spent.
+// Providers report alpha-2 codes; anything else is ignored.
+const COUNTRY_FALLBACK_SOURCES = ['Enrichment', 'AbuseIPDB'];
+
+export function resolveCountry(vtCountry: unknown, sources: CountrySource[] = []): string {
+  const vt = typeof vtCountry === 'string' ? vtCountry.trim().toUpperCase() : '';
+  if (/^[A-Z]{2}$/.test(vt)) return vt;
+  for (const name of COUNTRY_FALLBACK_SOURCES) {
+    for (const s of sources) {
+      if (s.source !== name || s.error || s.skipped) continue;
+      const value = s.meta?.Country ?? s.meta?.['RIR Country'];
+      const code = typeof value === 'string' ? value.trim().toUpperCase() : '';
+      if (/^[A-Z]{2}$/.test(code)) return code;
+    }
+  }
+  return '';
+}
+
 export function calcVerdict(mal: number, sus: number, total: number): { label: string; cls: string } {
   if (!total) return { label: 'UNKNOWN', cls: 'verdict-unknown' };
   if (mal > 3)             return { label: 'MALICIOUS',  cls: 'verdict-malicious' };
@@ -98,7 +124,7 @@ export function confToVerdict(score: number | null): { label: string; cls: strin
 }
 
 export type OperationalVerdict = { label: string; cls: string };
-type SourceVerdict = { verdict?: string; error?: string; skipped?: boolean };
+type SourceVerdict = { source?: string; score?: number; meta?: Record<string, string | number>; verdict?: string; error?: string; skipped?: boolean };
 
 const OPERATIONAL_VERDICTS: Record<string, OperationalVerdict> = {
   MALICIOUS:  { label: 'MALICIOUS', cls: 'verdict-malicious' },
@@ -124,19 +150,36 @@ export function operationalVerdict(
   vtVerdict: OperationalVerdict,
   confidence: number | null | undefined,
   sources?: SourceVerdict[],
+  serverVerdict?: string,
+  iocType?: IocType,
 ): OperationalVerdict {
-  const valid = (sources ?? []).filter(source => !source.error && !source.skipped);
-  const malicious = valid.filter(source => source.verdict === 'malicious').length;
+  if (serverVerdict && OPERATIONAL_VERDICTS[serverVerdict] && serverVerdict !== 'PRIVATE') {
+    if (vtVerdict.label === 'MALICIOUS') return OPERATIONAL_VERDICTS.MALICIOUS;
+    if (vtVerdict.label === 'SUSPICIOUS' && !['MALICIOUS', 'SUSPICIOUS'].includes(serverVerdict)) return OPERATIONAL_VERDICTS.SUSPICIOUS;
+    return OPERATIONAL_VERDICTS[serverVerdict];
+  }
+  // ponytail: CJS/TS compatibility fallback; ip-evidence.test.js pins server parity.
+  const valid = (Array.isArray(sources) ? sources : []).filter(s => {
+    if (!s || s.error || s.skipped || !s.verdict) return false;
+    if (iocType !== 'ip') return true;
+    if (s.source === 'AbuseIPDB') return Number.isInteger(s.score) && s.score! >= 0 && s.score! <= 100;
+    if (s.source === 'Enrichment' || s.verdict === 'unknown') return false;
+    if (s.source === 'AlienVault OTX' || s.source === 'Abuse.ch') return s.verdict !== 'clean';
+    if (s.source === 'VirusTotal' && s.verdict === 'clean') return Number(s.meta?.Harmless) > 0;
+    return ['malicious', 'suspicious', 'lowrisk', 'clean'].includes(s.verdict);
+  });
+  const malicious = new Set(valid.filter(s => s.verdict === 'malicious').map((s, i) => s.source || i)).size;
   const suspicious = valid.filter(source => source.verdict === 'suspicious').length;
+  const abuse = iocType === 'ip' ? valid.find(s => s.source === 'AbuseIPDB')?.score ?? -1 : -1;
 
-  if (vtVerdict.label === 'MALICIOUS' || (Number.isFinite(confidence) && confidence! >= 70) || malicious >= 2) {
+  if (vtVerdict.label === 'MALICIOUS' || (Number.isFinite(confidence) && confidence! >= 70) || abuse >= 50 || malicious >= 2) {
     return OPERATIONAL_VERDICTS.MALICIOUS;
   }
-  if (vtVerdict.label === 'SUSPICIOUS' || (Number.isFinite(confidence) && confidence! >= 40) || malicious >= 1 || suspicious >= 1) {
+  if (vtVerdict.label === 'SUSPICIOUS' || (Number.isFinite(confidence) && confidence! >= 40) || abuse >= 35 || malicious >= 1 || suspicious >= 1) {
     return OPERATIONAL_VERDICTS.SUSPICIOUS;
   }
-  if (Number.isFinite(confidence) && confidence! >= 15) return OPERATIONAL_VERDICTS['LOW RISK'];
-  if (vtVerdict.label === 'CLEAN' || valid.some(source => source.verdict === 'clean')) {
+  if ((Number.isFinite(confidence) && confidence! >= 15) || abuse > 15 || valid.some(s => s.verdict === 'lowrisk')) return OPERATIONAL_VERDICTS['LOW RISK'];
+  if ((vtVerdict.label === 'CLEAN' && iocType !== 'ip') || valid.some(source => source.verdict === 'clean')) {
     return OPERATIONAL_VERDICTS.CLEAN;
   }
   return OPERATIONAL_VERDICTS.UNKNOWN;

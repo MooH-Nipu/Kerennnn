@@ -1,6 +1,6 @@
-import { test, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { expectNoHorizontalOverflow, installEnvSession, dismissUpdateToast } from './helpers';
+import { test, expectNoHorizontalOverflow, installEnvSession, dismissUpdateToast } from './helpers';
 
 const fortigate = '<45>date=2026-10-27 time=13:39:17 devname="xxx" devid="xxx" eventtime=xxx tz="+0800" logid="0000000020" type="traffic" subtype="forward" level="notice" vd="xxx" srcip=xxx srcname="xxx" srcport=39600 srcintf="xxx" srcintfrole="lan" dstip=xxx dstport=xxx dstintf="xxx" dstintfrole="xxx" srcuuid="xxx" dstuuid="xxx" srccountry="Reserved" dstcountry="Indonesia" sessionid=xxx proto=17 action="accept" policyid=36 policytype="policy" poluuid="xxx" policyname="xxx" service="udp/9253" trandisp="snat" transip=xxx transport=39600 appid=xxx app="xxx" appcat="xxx" apprisk="xxx" applist="default" duration=139 sentbyte=1440 rcvdbyte=0 sentpkt=20 rcvdpkt=0 vwlid=1 vwlquality="Seq_num(1 wan2 virtual-wan-link), alive, selected" vwlname="xxx" sentdelta=1440 rcvddelta=0 durationdelta=139 sentpktdelta=20 rcvdpktdelta=0 srchwvendor="Samsung" devtype="Phone" srcfamily="Galaxy" osname="Android" srchwversion="A" srcswversion="16" mastersrcmac="1a:35:53:12:e4:da" srcmac="1a:35:53:12:e4:da" srcserver=0';
 
@@ -85,14 +85,14 @@ test('syslog mixed formats, validation, raw preservation, export and narrow layo
   await iocs.getByRole('button').click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('user@bad.example');
   await page.locator('#log-input').fill('{"ip":"192.0.2.10","n":1}');
-  await expect(page.getByRole('textbox', { name: 'Highlighted output' })).toContainText('"ip": "192.0.2.10"');
+  await expect(page.getByRole('group', { name: 'Highlighted output' })).toContainText('"ip": "192.0.2.10"');
   await expect(page.locator('.ioc-mark').filter({ hasText: '192.0.2.10' })).toHaveCount(1);
   await page.getByRole('button', { name: 'Minify', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Highlighted output' })).toHaveText('{"ip":"192.0.2.10","n":1}');
+  await expect(page.getByRole('group', { name: 'Highlighted output' })).toHaveText('{"ip":"192.0.2.10","n":1}');
   await page.locator('#log-input').fill('{ "ip": "192.0.2.10" }\n{ "domain": "bad.example" }');
-  await expect(page.getByRole('textbox', { name: 'Highlighted output' })).toHaveText('{"ip":"192.0.2.10"}\n{"domain":"bad.example"}');
+  await expect(page.getByRole('group', { name: 'Highlighted output' })).toHaveText('{"ip":"192.0.2.10"}\n{"domain":"bad.example"}');
   await page.getByRole('button', { name: 'Beautify', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Highlighted output' })).toContainText('"domain": "bad.example"');
+  await expect(page.getByRole('group', { name: 'Highlighted output' })).toContainText('"domain": "bad.example"');
   await page.getByRole('button', { name: 'Extract IOCs', exact: true }).click();
   await page.locator('#log-input').fill('not JSON ' + indicators);
   await expect(page.getByRole('textbox', { name: 'Output', exact: true })).toHaveValue(/# IPs/);

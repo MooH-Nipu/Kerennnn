@@ -9,12 +9,18 @@ interface FileSlot {
   description: string;
 }
 
-const SLOTS: FileSlot[] = [
+// Two report families share one uploader: the Kibana alert exports (Daily EOD)
+// and the client traffic export (Bank INA). Order here drives the two sections.
+const EOD_SLOTS: FileSlot[] = [
   { id: 'dci',   label: 'DCI',   accept: '.csv', description: 'CSV from Kibana DCI' },
   { id: 'ctbc',  label: 'CTBC',  accept: '.csv', description: 'CSV from Kibana CTBC' },
   { id: 'bprks', label: 'BPRKS', accept: '.csv', description: 'CSV from Kibana BPRKS' },
   { id: 'pac',   label: 'PAC',   accept: '.csv', description: 'CSV from Kibana PAC' },
 ];
+const CLIENT_SLOTS: FileSlot[] = [
+  { id: 'bank_ina', label: 'Bank INA', accept: '.csv', description: 'CSV traffic export Bank INA' },
+];
+const SLOTS = [...EOD_SLOTS, ...CLIENT_SLOTS];
 
 export function DailyEodTab() {
   const [files, setFiles] = useState<Record<string, File | null>>({});
@@ -86,10 +92,55 @@ export function DailyEodTab() {
 
   const hasAnyFile = SLOTS.some(s => !!files[s.id]);
 
+  function renderSlot(slot: FileSlot) {
+    const f = files[slot.id];
+    const lineEst = f ? Math.round(f.size / 80) : null;
+    return (
+      <div
+        key={slot.id}
+        className={`eod-slot ${f ? 'eod-slot--filled' : ''}`}
+        role="button"
+        tabIndex={0}
+        aria-label={`${slot.label}: ${f ? f.name : 'choose file'}`}
+        onDragOver={e => e.preventDefault()}
+        onDrop={e => handleDrop(slot.id, e)}
+        onClick={() => inputRefs.current[slot.id]?.click()}
+        onKeyDown={event => {
+          if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+          event.preventDefault();
+          inputRefs.current[slot.id]?.click();
+        }}
+      >
+        <input
+          type="file"
+          accept={slot.accept}
+          ref={el => { inputRefs.current[slot.id] = el; }}
+          style={{ display: 'none' }}
+          onChange={e => handleFile(slot.id, e.target.files?.[0] ?? null)}
+        />
+        <div className="eod-slot__label">{slot.label}</div>
+        {f ? (
+          <>
+            <div className="eod-slot__name">{f.name}</div>
+            {lineEst && <div className="eod-slot__est">~{lineEst} rows</div>}
+            <button
+              type="button"
+              className="eod-slot__clear"
+              onClick={e => { e.stopPropagation(); handleFile(slot.id, null); }}
+            >×</button>
+          </>
+        ) : (
+          <div className="eod-slot__hint">Drop CSV or click to choose</div>
+        )}
+        <div className="eod-slot__desc">{slot.description}</div>
+      </div>
+    );
+  }
+
   return (
     <div className="tab-content daily-eod-tab">
       <div className="section-header">
-        <h2>Daily EOD</h2>
+        <h2>Reporting</h2>
       </div>
 
       {error && <StatusMessage type="error" message={error} onDismiss={() => setError(null)} />}
@@ -131,51 +182,20 @@ export function DailyEodTab() {
         </div>
       </div>
 
-      <div className="eod-slots">
-        {SLOTS.map(slot => {
-          const f = files[slot.id];
-          const lineEst = f ? Math.round(f.size / 80) : null;
-          return (
-            <div
-              key={slot.id}
-              className={`eod-slot ${f ? 'eod-slot--filled' : ''}`}
-              role="button"
-              tabIndex={0}
-              aria-label={`${slot.label}: ${f ? f.name : 'choose file'}`}
-              onDragOver={e => e.preventDefault()}
-              onDrop={e => handleDrop(slot.id, e)}
-              onClick={() => inputRefs.current[slot.id]?.click()}
-              onKeyDown={event => {
-                if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
-                event.preventDefault();
-                inputRefs.current[slot.id]?.click();
-              }}
-            >
-              <input
-                type="file"
-                accept={slot.accept}
-                ref={el => { inputRefs.current[slot.id] = el; }}
-                style={{ display: 'none' }}
-                onChange={e => handleFile(slot.id, e.target.files?.[0] ?? null)}
-              />
-              <div className="eod-slot__label">{slot.label}</div>
-              {f ? (
-                <>
-                  <div className="eod-slot__name">{f.name}</div>
-                  {lineEst && <div className="eod-slot__est">~{lineEst} rows</div>}
-                  <button
-                    type="button"
-                    className="eod-slot__clear"
-                    onClick={e => { e.stopPropagation(); handleFile(slot.id, null); }}
-                  >×</button>
-                </>
-              ) : (
-                <div className="eod-slot__hint">Drop CSV or click to choose</div>
-              )}
-              <div className="eod-slot__desc">{slot.description}</div>
-            </div>
-          );
-        })}
+      <div className="eod-group">
+        <h3 className="eod-group__title">Daily EOD</h3>
+        <div className="eod-slots">
+          {EOD_SLOTS.map(renderSlot)}
+        </div>
+      </div>
+
+      <hr className="eod-divider" />
+
+      <div className="eod-group">
+        <h3 className="eod-group__title">Client Request — Bank INA</h3>
+        <div className="eod-slots">
+          {CLIENT_SLOTS.map(renderSlot)}
+        </div>
       </div>
 
       <div className="tab-actions">

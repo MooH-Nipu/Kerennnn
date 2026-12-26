@@ -1,6 +1,6 @@
 'use strict';
 const { extractIOC, detectType } = require('./_ioc');
-const { labelFromConfidence, vtStats } = require('./_verdict');
+const { operationalVerdict, privateVerdict, vtStats } = require('./_verdict');
 
 const MAX_BATCH = Math.min(Number.parseInt(process.env.API_MAX_IOCS_PER_REQUEST, 10) || 10, 25);
 const CONCURRENCY = 2;
@@ -65,8 +65,9 @@ async function scanBatch({ rawIocs, allowedTypes, auth, invoke, vtHandler, corre
     return {
       ioc,
       type,
-      verdict: labelFromConfidence(payload?.confidence),
+      verdict: await privateVerdict(ioc, type, operationalVerdict(stats.verdict, payload?.confidence, payload?.sources, type, payload?.verdict)),
       confidence: typeof payload?.confidence === 'number' ? payload.confidence : null,
+      scoring: payload?.scoring ?? null,
       vt: stats,
       sources,
       riskFactors: Array.isArray(payload?.riskFactors) ? payload.riskFactors : [],

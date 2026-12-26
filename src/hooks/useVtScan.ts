@@ -1,5 +1,5 @@
 import { useReducer, useCallback, useRef } from 'react';
-import { parseIocList, calcVerdict, operationalVerdict, privateVerdict } from '../lib/ioc';
+import { parseIocList, calcVerdict, operationalVerdict, privateVerdict, resolveCountry } from '../lib/ioc';
 import { isPrivateIp } from '../lib/ipscope.mjs';
 import { api } from '../lib/api';
 import type { ScanItem, IocType } from '../types/vt';
@@ -77,20 +77,12 @@ const initial: VtScanState = {
   statusType: null,
 };
 
-/** Reads country from VT first, then successful Enrichment metadata. */
+/** Reads country from VT first, then Enrichment, then AbuseIPDB metadata. */
 function getItemCountry(item: ScanItem): string {
   const result = item.result as Record<string, unknown> | null;
   const data = result?.data as Record<string, unknown> | undefined;
   const attrs = data?.attributes as Record<string, unknown> | undefined;
-  const vtCountry = typeof attrs?.country === 'string' ? attrs.country.trim().toUpperCase() : '';
-  if (/^[A-Z]{2}$/.test(vtCountry)) return vtCountry;
-
-  const source = item.correlation?.sources?.find(s =>
-    s.source === 'Enrichment' && !s.error && !s.skipped
-  );
-  const enrichmentCountry = source?.meta?.Country ?? source?.meta?.['RIR Country'];
-  const code = typeof enrichmentCountry === 'string' ? enrichmentCountry.trim().toUpperCase() : '';
-  return /^[A-Z]{2}$/.test(code) ? code : '';
+  return resolveCountry(attrs?.country, item.correlation?.sources);
 }
 
 /** Whether an item passes the verdict (malicious/suspicious/clean) chips. */
@@ -105,8 +97,8 @@ function passesVerdictFilter(item: ScanItem, filters: ScanFilters): boolean {
   const total = Object.values(stats ?? {}).reduce((a, b) => a + b, 0);
   const vtVerdict = calcVerdict(mal, sus, total);
   const base = item.correlation !== null
-    ? operationalVerdict(vtVerdict, (item.correlation as unknown as Record<string, unknown>)?.confidence as number | null ?? null, item.correlation.sources)
-    : vtVerdict;
+    ? operationalVerdict(vtVerdict, item.correlation.confidence, item.correlation.sources, item.correlation.verdict, item.type)
+    : item.type === 'ip' && vtVerdict.label === 'CLEAN' && !((stats?.harmless ?? 0) > 0) ? { label: 'UNKNOWN', cls: 'verdict-unknown' } : vtVerdict;
   // Same label the card renders, so chip and badge can never disagree.
   const { label } = privateVerdict(isPrivateIp(item.ioc), base);
   if (label === 'MALICIOUS') return filters.malicious;

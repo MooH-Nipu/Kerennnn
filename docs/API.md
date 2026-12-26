@@ -40,13 +40,13 @@ curl -s -X POST http://localhost:3000/api/v1/scan \
   "results": [{
     "ioc": "8.8.8.8",
     "type": "ip",
-    "verdict": "HIGH RISK",
+    "verdict": "MALICIOUS",
     "confidence": 78,
     "cached": true,
     "vt": { "verdict": "MALICIOUS", "malicious": 9, "suspicious": 2, "undetected": 60, "total": 71, "reputation": -12, "country": "NL", "asn": 15169, "asOwner": "GOOGLE" },
     "sources": [
       { "source": "VirusTotal", "verdict": "malicious", "score": 78, "weight": 1, "error": null },
-      { "source": "AbuseIPDB", "verdict": "suspicious", "score": 55, "weight": 0.8, "error": null }
+      { "source": "AbuseIPDB", "verdict": "malicious", "score": 55, "weight": 0.8, "error": null }
     ],
     "riskFactors": []
   }],
@@ -54,8 +54,18 @@ curl -s -X POST http://localhost:3000/api/v1/scan \
 }
 ```
 
-`verdict` is the operational label derived from the blended confidence
-(`HIGH RISK` ≥ 70, `MEDIUM RISK` ≥ 40, `LOW RISK` ≥ 15, else `LIKELY CLEAN`).
+`verdict` matches the UI: `MALICIOUS`, `SUSPICIOUS`, `LOW RISK`, `CLEAN`, or `UNKNOWN`.
+Private/reserved IPs use `PRIVATE` unless malicious or suspicious evidence overrides it.
+For IPs, valid raw AbuseIPDB 0–15 is CLEAN, 16–34 sets at least LOW RISK, 35–49 at least SUSPICIOUS,
+and 50–100 MALICIOUS, whether VT is available or not. Stronger verified TI can
+raise severity. These are application policy bands, not AbuseIPDB's recommendation.
+Missing, malformed, errored or skipped scores never become a valid zero.
+Feed misses do not vote clean; explicit negative evidence is required for CLEAN.
+`confidence` is a policy risk score (0–100), not a statistical probability.
+IP score bands are 15–39 LOW RISK, 40–69 SUSPICIOUS, and 70–100 MALICIOUS.
+`scoring.coverage` records VT availability, actual evidence sources, single-source
+coverage, conflicts, and analyst-review warnings. Review limited or conflicting
+evidence before blocking. Domain/hash numerical scoring is unchanged.
 `vt.verdict` is the VirusTotal engine verdict. `sources[]` carries every
 correlation source that actually ran, with its own verdict and score — that is
 the "all verdicts" view.
@@ -71,6 +81,9 @@ curl -s "http://localhost:3000/api/v1/verdict?ioc=8.8.8.8" -H "Authorization: Be
 ```
 
 Returns `404 NOT_CACHED` when the IOC has never been scanned. No quota is spent.
+Cache from before scoring version 6 returns `fresh: false` and `verdict: UNKNOWN`;
+the old score/source rows remain available for audit. Scan again to recompute it.
+Current partial results retain their verdict and error rows but are not marked fresh.
 
 ## Keys and ACL
 

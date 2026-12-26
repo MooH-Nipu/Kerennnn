@@ -12,6 +12,7 @@ const { getAvailablePlugins, getPluginTimeout, PLUGINS } = require('./plugins');
 const { getTrustFactor, ispIsHighRiskHoster } = require('./plugins/_helpers');
 const { buildVtResult } = require('./plugins/virustotal');
 const { parseMalwareBazaar } = require('./plugins/malwarebazaar');
+const { evidenceSources, operationalVerdict, calcVtVerdict } = require('./_verdict');
 
 // Reuse a previously-stored correlation for this IOC so a re-scan spends ZERO
 // upstream calls across ALL sources. IPs live in vt_ip_cache (PK ip); domain and
@@ -75,9 +76,9 @@ function collectRiskFactors(results) {
     if (r.source === 'AbuseIPDB') {
       const reports = Number(m['Total Reports']) || 0;
       if (reports >= 25) {
-        factors.push({ type: 'many_reports', severity: 'high', source: 'AbuseIPDB', message: `${reports} abuse reports (90 days)`, bonus: 15 });
+        factors.push({ type: 'many_reports', severity: 'high', source: 'AbuseIPDB', message: `${reports} abuse reports (90 days)`, bonus: 0 });
       } else if (reports >= 10) {
-        factors.push({ type: 'many_reports', severity: 'med', source: 'AbuseIPDB', message: `${reports} abuse reports (90 days)`, bonus: 10 });
+        factors.push({ type: 'many_reports', severity: 'med', source: 'AbuseIPDB', message: `${reports} abuse reports (90 days)`, bonus: 0 });
       }
       const hoster = ispIsHighRiskHoster(m.ISP);
       if (hoster) {
@@ -334,7 +335,7 @@ function calculateOptimizedConfidence(results, factors, opts) {
   } = opts || {};
 
   // Apply type-specific weights
-  const weighted = applyTypeWeights(results, iocType);
+  const weighted = applyTypeWeights(iocType === 'ip' ? evidenceSources(results, iocType) : results, iocType);
 
   // Components
   const bayesian = bayesianConfidence(weighted, priorOdds);
@@ -367,8 +368,33 @@ function calculateOptimizedConfidence(results, factors, opts) {
     && Number.isFinite(hoursSinceLastSeen) && hoursSinceLastSeen > 30 * 24;
   const cappedConfidence = staleCap ? Math.min(finalConfidence, 40) : finalConfidence;
 
+  const vtLabel = vt ? calcVtVerdict(vt.meta?.Malicious, vt.meta?.Suspicious, vt.meta?.['Total Engines']) : 'UNKNOWN';
+  // ponytail: explicit IP risk policy, not calibrated probability; tune only with a labeled holdout.
+  let verdict = operationalVerdict(vtLabel, iocType === 'ip' ? 0 : cappedConfidence, weighted, iocType);
+  if (iocType === 'ip' && staleCap && verdict === 'MALICIOUS') verdict = 'SUSPICIOUS';
+  const bands = { MALICIOUS: [70, 100], SUSPICIOUS: [40, 69], 'LOW RISK': [15, 39], CLEAN: [0, 14], UNKNOWN: [0, 0] };
+  const [minimum, maximum] = bands[verdict];
+  const policyConfidence = iocType === 'ip' ? Math.max(minimum, Math.min(maximum, cappedConfidence)) : cappedConfidence;
+  const positive = activeSources.filter(r => ['malicious', 'suspicious', 'lowrisk'].includes(r.verdict));
+  const conflict = positive.length > 0 && activeSources.some(r => r.verdict === 'clean');
+  const singleSource = activeSources.length === 1;
+  const vtAvailable = results.some(r => r?.source === 'VirusTotal' && !r.error && !r.skipped && r.verdict);
+  const coverage = {
+    vt: vtAvailable ? 'available' : 'unavailable',
+    evidenceSources: activeSources.map(r => r.source),
+    singleSource,
+    conflict,
+    warnings: [
+      ...(!vtAvailable ? ['VT unavailable; verdict uses remaining threat intelligence.'] : []),
+      ...(singleSource ? ['Single-source evidence; no independent confirmation.'] : []),
+      ...(conflict ? ['Conflicting sources; analyst review required before blocking.'] : []),
+    ],
+  };
+
   return {
-    confidence: cappedConfidence,
+    confidence: policyConfidence,
+    verdict,
+    coverage,
     bayesian,
     corroboration: corrob,
     riskBonus,
@@ -441,7 +467,7 @@ function escapeAlertText(s) {
 
 function buildAlertText(ioc, type, confidence, factors, resultUrl) {
   const top = (factors || []).slice(0, 3).map(f => `• ${escapeAlertText(f.message)}`).join('\n');
-  return `🚨 MALICIOUS IOC detected (${confidence}%)\n` +
+  return `🚨 MALICIOUS IOC detected (risk ${confidence}/100)\n` +
     `${String(type).toUpperCase()}: ${escapeAlertText(ioc)}` +
     (top ? `\n${top}` : '') +
     (resultUrl ? `\n${resultUrl}` : '');
@@ -622,7 +648,7 @@ module.exports = async function handler(req, res) {
   const floor = Math.max(legacy.floor, optimized.evidenceFloor);
   const bonus = legacy.bonus;
 
-  const activeWeights = results
+  const activeWeights = (type === 'ip' ? evidenceSources(applyTypeWeights(results, type), type) : results)
     .filter(r => !r.skipped && !r.error && r.verdict !== undefined)
     .reduce((sum, r) => sum + r.weight, 0);
 
@@ -651,6 +677,7 @@ module.exports = async function handler(req, res) {
     ioc,
     type,
     confidence,
+    verdict: optimized.verdict,
     // Observation time of THIS correlation. The cache freshness check reads this
     // rather than the row's vt_* timestamps, which track a separate lookup.
     correlatedAt: new Date().toISOString(),
@@ -662,7 +689,9 @@ module.exports = async function handler(req, res) {
     sources: visibleResults,
     // Versioned scoring metadata invalidates stale cached methodology.
     scoring: {
-      version: 4,
+      version: 7,
+      scoreKind: 'policy-risk-score',
+      coverage: optimized.coverage,
       bayesian: optimized.bayesian,
       evidenceFloor: optimized.evidenceFloor,
       corroboration: optimized.corroboration,
@@ -679,6 +708,8 @@ module.exports = async function handler(req, res) {
     try {
       const cacheRow = { corr_confidence: confidence, corr_payload: responsePayload };
       if (type === 'ip') {
+        // VT may have failed on the first scan: create the cache row without
+        // inventing VT fields, and merge only corr_* on an existing row.
         await supabase.from('vt_ip_cache').upsert({ ip: ioc, ...cacheRow }, { onConflict: 'ip' });
       } else {
         await supabase.from('vt_ioc_cache').upsert({ ioc, ioc_type: type, ...cacheRow }, { onConflict: 'ioc_type,ioc' });

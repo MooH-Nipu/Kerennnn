@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 
 import { api } from '../lib/api';
-import { calcVerdict, countryFlag, confLabel, confClass, operationalVerdict, privateVerdict, hashLabel } from '../lib/ioc';
+import { calcVerdict, countryFlag, confClass, operationalVerdict, privateVerdict, hashLabel, resolveCountry } from '../lib/ioc';
+import type { CorrelationResult } from '../types/vt';
 import { isPrivateIp } from '../lib/ipscope.mjs';
 import { DetectionBar } from '../components/vt/DetectionBar';
 import { CorrelationPanel } from '../components/vt/CorrelationPanel';
@@ -23,14 +24,7 @@ interface CacheRow {
 }
 
 // The persisted correlation payload (api/correlate.js response shape).
-interface CorrPayload {
-  confidence?: number;
-  baselineConfidence?: number | null;
-  floor?: number;
-  bonus?: number;
-  sources?: Array<{ source: string; verdict?: string; meta?: Record<string, string | number> }>;
-  riskFactors?: unknown[];
-}
+type CorrPayload = Partial<CorrelationResult>;
 
 const TYPE_NOUN: Record<IocType, string> = { ip: 'IP', domain: 'Domain', hash: 'File' };
 const VT_PATH: Record<IocType, string> = { ip: 'ip-address', domain: 'domain', hash: 'file' };
@@ -41,7 +35,7 @@ function buildTakeaway(type: IocType): Record<string, { title: string; body: str
   return {
     malicious: {
       title: `${subject} is flagged as malicious`,
-      body: `High-confidence or corroborated threat intelligence flagged this indicator as malicious. We recommend blocking it and investigating any related connections or activity.`,
+      body: `Threat intelligence flagged this indicator as malicious under the risk policy. Review conflicting or single-source evidence before blocking; investigate related connections or activity.`,
     },
     suspicious: {
       title: `${subject} looks suspicious`,
@@ -166,28 +160,34 @@ export function ResultPage({ id }: { id: string }) {
 
   // vt_payload is stored FLAT (the attribute subset), not nested under data.attributes.
   const vtAttrs = (data.vt_payload as Record<string, unknown> | null) ?? {};
-  const flag = type === 'ip' ? countryFlag(String(vtAttrs.country ?? '')) : '';
-  const ctry = type === 'ip' ? String(vtAttrs.country ?? '') : '';
-  const metaRows = buildMetaRows(type, stats, vtAttrs, flag, ctry);
-
-  const badgeCls = type === 'ip' ? 'badge-ip' : type === 'domain' ? 'badge-domain' : 'badge-hash';
-  const badgeLabel = type === 'ip' ? 'IP ADDRESS' : type === 'domain' ? 'DOMAIN' : hashLabel(iocValue.length);
 
   // Persisted correlation breakdown (sources + risk factors + scoring math).
   const corr = (data.corr_payload && typeof data.corr_payload === 'object')
     ? data.corr_payload as CorrPayload
     : null;
+
+  const country = type === 'ip' ? resolveCountry(vtAttrs.country, corr?.sources) : '';
+  const flag = country ? countryFlag(country) : '';
+  const ctry = country;
+  const metaRows = buildMetaRows(type, stats, vtAttrs, flag, ctry);
+
+  const badgeCls = type === 'ip' ? 'badge-ip' : type === 'domain' ? 'badge-domain' : 'badge-hash';
+  const badgeLabel = type === 'ip' ? 'IP ADDRESS' : type === 'domain' ? 'DOMAIN' : hashLabel(iocValue.length);
+
   const hasCorr = !!corr && (typeof corr.confidence === 'number' || (Array.isArray(corr.sources) && corr.sources.length > 0));
   const enrichment = corr?.sources?.find(s => s.source === 'Enrichment')?.meta ?? null;
 
   const corrConfidence = typeof corr?.confidence === 'number' ? corr.confidence : data.corr_confidence;
-  const v = privateVerdict(isPrivateIp(iocValue), operationalVerdict(vtVerdict, corrConfidence, corr?.sources));
+  const currentScoring = corr?.scoring?.version === 7;
+  const v = privateVerdict(isPrivateIp(iocValue), currentScoring
+    ? operationalVerdict(vtVerdict, corrConfidence, corr?.sources, corr?.verdict, type)
+    : { label: 'UNKNOWN', cls: 'verdict-unknown' });
   const vKey = v.label.toLowerCase();
   const takeaway = buildTakeaway(type)[vKey] ?? buildTakeaway(type).unknown;
 
   // Fallback for legacy rows scanned before correlation was persisted.
   const corrConf = data.corr_confidence;
-  const corrLabel = confLabel(corrConf ?? null);
+  const corrLabel = v.label;
   const corrCls = confClass(corrConf ?? null);
 
   return (
@@ -207,13 +207,13 @@ export function ResultPage({ id }: { id: string }) {
             <span className={`verdict ${v.cls}`}>● {v.label}</span>
           </div>
           <div className="vt-card-body">
-            <DetectionBar malicious={mal} suspicious={sus} total={total} />
+            {total > 0 ? <DetectionBar malicious={mal} suspicious={sus} total={total} /> : <div className="vt-error-box">VT: UNAVAILABLE — no engine evidence.</div>}
 
             <div className="meta-grid" style={{ marginTop: '0.75rem' }}>
               {metaRows.map(([k, val, cls], i) => (
                 <div className="meta-item" key={i}>
                   <div className="mk">{k}</div>
-                  <div className={`mv${cls ? ' ' + cls : ''}`}>{val}</div>
+                  <div className={`mv${cls ? ' ' + cls : ''}`}>{total === 0 && ['Malicious', 'Suspicious', 'Undetected'].includes(k) ? '—' : val}</div>
                 </div>
               ))}
             </div>
@@ -228,19 +228,20 @@ export function ResultPage({ id }: { id: string }) {
         {hasCorr ? (
           <div className="vt-card" style={{ marginBottom: '0.75rem' }}>
             <div className="vt-card-body" style={{ borderTop: 'none' }}>
-              <CorrelationPanel loading={false} data={corr as Parameters<typeof CorrelationPanel>[0]['data']} />
+              <CorrelationPanel loading={false} data={{ ...corr, type, verdict: v.label } as Parameters<typeof CorrelationPanel>[0]['data']} />
+              {!currentScoring && <div className="corr-coverage" role="note">Stale scoring methodology. Scan this IOC again before relying on this verdict.</div>}
 
               {typeof corr!.confidence === 'number' && (
                 <div className="score-breakdown">
                   <div className="score-breakdown-title">Score Breakdown</div>
                   <div className="score-breakdown-grid">
-                    <div className="sb-item"><span className="sb-k">Baseline</span><span className="sb-v">{corr!.baselineConfidence ?? '—'}%</span></div>
+                    <div className="sb-item"><span className="sb-k">Baseline (auxiliary)</span><span className="sb-v">{corr!.baselineConfidence ?? '—'}</span></div>
                     <div className="sb-item"><span className="sb-k">Risk floor</span><span className="sb-v">{corr!.floor ?? 0}</span></div>
                     <div className="sb-item"><span className="sb-k">Factor bonus</span><span className="sb-v">+{corr!.bonus ?? 0}</span></div>
-                    <div className="sb-item"><span className="sb-k">Final</span><span className="sb-v sb-final">{corr!.confidence}%</span></div>
+                    <div className="sb-item"><span className="sb-k">Risk score</span><span className="sb-v sb-final">{corr!.confidence}/100</span></div>
                   </div>
                   <div className="score-breakdown-formula">
-                    Final = min(100, max(baseline {corr!.baselineConfidence ?? 0}, floor {corr!.floor ?? 0}) + bonus {corr!.bonus ?? 0})
+                    Policy risk score, not a probability. Source evidence sets the verdict; context cannot create a malicious verdict alone.
                   </div>
                 </div>
               )}
@@ -252,7 +253,7 @@ export function ResultPage({ id }: { id: string }) {
               <div className="corr-header">
                 <span className="corr-title">Threat Intelligence</span>
                 <span className={`corr-badge ${corrCls}`}>{corrLabel}</span>
-                <span className="corr-score">{corrConf}%</span>
+                <span className="corr-score">Risk {corrConf}/100 (legacy)</span>
               </div>
               <div className="corr-bar-bg" style={{ marginBottom: 0 }}>
                 <div className="corr-bar-fill" style={{

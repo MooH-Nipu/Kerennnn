@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ScanItem } from '../../types/vt';
-import { calcVerdict, operationalVerdict, privateVerdict, countryFlag, hashLabel } from '../../lib/ioc';
+import { calcVerdict, operationalVerdict, privateVerdict, countryFlag, hashLabel, resolveCountry } from '../../lib/ioc';
 import { isPrivateIp } from '../../lib/ipscope.mjs';
 import { DetectionBar } from './DetectionBar';
 import { MetaGrid } from './MetaGrid';
@@ -84,8 +84,8 @@ function readBase(item: ScanItem) {
   const total = Object.values(s).reduce((x, y) => x + y, 0);
   const v = calcVerdict(mal, sus, total);
   const blendedV = privateVerdict(isPrivateIp(item.ioc), (!item.correlationLoading && item.correlation !== null)
-    ? operationalVerdict(v, item.correlation.confidence, item.correlation.sources)
-    : v);
+    ? operationalVerdict(v, item.correlation.confidence, item.correlation.sources, item.correlation.verdict, item.type)
+    : item.type === 'ip' && v.label === 'CLEAN' && !(s.harmless > 0) ? { label: 'UNKNOWN', cls: 'verdict-unknown' } : v);
   const meta = raw?._meta as Record<string, unknown> | undefined;
   const cache = (meta?.cache as Record<string, unknown>) ?? {};
   return { raw, a, s, mal, sus, total, v, blendedV, seenBefore: !!cache.seenBefore, stableId: String(cache.stableId ?? '') };
@@ -191,7 +191,7 @@ function CardShell({ header, body, corr, collapsed, onToggle, selected, onToggle
       {!collapsed && (
         <div className="vt-card-body">
           {body}
-          <CorrelationPanel loading={corr.correlationLoading} data={corr.correlation as Parameters<typeof CorrelationPanel>[0]['data']} />
+          <CorrelationPanel loading={corr.correlationLoading} data={corr.correlation ? { ...corr.correlation, verdict: readBase(corr).blendedV.label } : null} />
         </div>
       )}
     </div>
@@ -200,13 +200,7 @@ function CardShell({ header, body, corr, collapsed, onToggle, selected, onToggle
 
 function IpCard({ item, providerError, collapsed, onToggle, selected, onToggleSelect }: CardProps) {
   const { a, s, mal, sus, total, v, blendedV, seenBefore, stableId } = readBase(item);
-  const corrSources = item.correlation?.sources ?? [];
-  const enrichmentCountry = corrSources
-    .filter(source => source.source === 'Enrichment' && !source.error && !source.skipped)
-    .map(source => source.meta?.Country ?? source.meta?.['RIR Country'])
-    .map(value => typeof value === 'string' ? value.trim().toUpperCase() : '')
-    .find(value => /^[A-Z]{2}$/.test(value)) || '';
-  const country = String(a.country ?? enrichmentCountry ?? '');
+  const country = resolveCountry(a.country, item.correlation?.sources);
   const ctry = country || '—';
   const flag = countryFlag(country);
 

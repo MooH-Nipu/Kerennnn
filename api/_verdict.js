@@ -44,4 +44,41 @@ function vtStats(vtBody) {
   };
 }
 
-module.exports = { labelFromConfidence, calcVtVerdict, vtStats };
+// IP feed misses are absence of evidence, not independent clean votes.
+function evidenceSources(sources, iocType) {
+  const valid = (Array.isArray(sources) ? sources : []).filter(s => s && !s.error && !s.skipped && s.verdict);
+  if (iocType !== 'ip') return valid;
+  return valid.filter(s => {
+    if (s.source === 'AbuseIPDB') return Number.isInteger(s.score) && s.score >= 0 && s.score <= 100;
+    if (s.source === 'Enrichment' || s.verdict === 'unknown') return false;
+    if (s.source === 'AlienVault OTX' || s.source === 'Abuse.ch') return s.verdict !== 'clean';
+    if (s.source === 'VirusTotal' && s.verdict === 'clean') return Number(s.meta?.Harmless) > 0;
+    return ['malicious', 'suspicious', 'lowrisk', 'clean'].includes(s.verdict);
+  });
+}
+
+// Kept in parity with src/lib/ioc.ts by ip-evidence.test.js (CJS server / TS UI).
+function operationalVerdict(vtVerdict, confidence, sources, iocType, serverVerdict) {
+  if (['MALICIOUS', 'SUSPICIOUS', 'LOW RISK', 'CLEAN', 'UNKNOWN'].includes(serverVerdict)) {
+    if (vtVerdict === 'MALICIOUS') return 'MALICIOUS';
+    if (vtVerdict === 'SUSPICIOUS' && !['MALICIOUS', 'SUSPICIOUS'].includes(serverVerdict)) return 'SUSPICIOUS';
+    return serverVerdict;
+  }
+  const valid = evidenceSources(sources, iocType);
+  const malicious = valid.filter(s => s.verdict === 'malicious');
+  const independent = new Set(malicious.map((s, i) => s.source || i)).size;
+  const abuse = iocType === 'ip' ? valid.find(s => s.source === 'AbuseIPDB')?.score ?? -1 : -1;
+  if (vtVerdict === 'MALICIOUS' || confidence >= 70 || abuse >= 50 || independent >= 2) return 'MALICIOUS';
+  if (vtVerdict === 'SUSPICIOUS' || confidence >= 40 || abuse >= 35 || malicious.length || valid.some(s => s.verdict === 'suspicious')) return 'SUSPICIOUS';
+  if (confidence >= 15 || abuse > 15 || valid.some(s => s.verdict === 'lowrisk')) return 'LOW RISK';
+  if ((vtVerdict === 'CLEAN' && iocType !== 'ip') || valid.some(s => s.verdict === 'clean')) return 'CLEAN';
+  return 'UNKNOWN';
+}
+
+async function privateVerdict(ioc, type, verdict) {
+  if (type !== 'ip' || verdict === 'MALICIOUS' || verdict === 'SUSPICIOUS') return verdict;
+  const { isPrivateIp } = await import('../src/lib/ipscope.mjs');
+  return isPrivateIp(ioc) ? 'PRIVATE' : verdict;
+}
+
+module.exports = { labelFromConfidence, calcVtVerdict, vtStats, evidenceSources, operationalVerdict, privateVerdict };

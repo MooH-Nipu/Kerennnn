@@ -43,7 +43,8 @@ test('L1 navigation includes global utilities without admin tools', () => {
   const prefs = source('src/hooks/useTabPrefs.ts');
   assert.match(permissions, /const ANALYST_ROLES/);
   assert.match(permissions, /'formatter':\s+null/);
-  assert.match(permissions, /'daily-eod':\s+null/);
+  assert.match(permissions, /'daily-eod':\s+REPORT_ROLES/);
+  assert.match(permissions, /function canViewReporting\(role: Role, allowedTeams: Team\[\] = \[\]\): boolean \{\n {2}if \(role === 'l1' \|\| role === 'pac'\) return allowedTeams\.includes\('PAC'\);/);
   const l1Layout = prefs.match(/L1_NAV_LAYOUT[\s\S]*?\n\];/)?.[0] || '';
   assert.match(l1Layout, /'formatter', 'merger', 'json', 'redact', 'cve', 'attack'/);
   assert.doesNotMatch(l1Layout, /dashboard|admin-users|admin-logs/);

@@ -45,7 +45,7 @@ test('POST /api/v1/scan returns merged verdicts for an authorized key', async ()
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.ok, true);
   assert.equal(res.body.count, 1);
-  assert.equal(res.body.results[0].verdict, 'HIGH RISK');
+  assert.equal(res.body.results[0].verdict, 'MALICIOUS');
   assert.equal(res.body.results[0].sources[0].source, 'VirusTotal');
   assert.equal(res.body.key.prefix, 'krn_00000000');
 });

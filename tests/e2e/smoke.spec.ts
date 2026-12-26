@@ -1,5 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
-import { dismissUpdateToast, installEnvSession, stubTeamFilterReads } from './helpers';
+import { expect, type Page } from '@playwright/test';
+import { test, dismissUpdateToast, installEnvSession, stubTeamFilterReads } from './helpers';
 
 async function login(page: Page, username: string, password: string) {
   await page.goto('/');
@@ -84,18 +84,24 @@ test.describe('authenticated admin smoke', () => {
     await expect(page.getByRole('button', { name: 'Scan 1' })).toBeEnabled();
   });
 
-  test('sample hashing stays local and scans only SHA-256', async ({ page }) => {
+  test('hash-list upload scans only normalized SHA-256 indicators', async ({ page }) => {
     const hash = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
     const requested: string[] = [];
-    await page.route('**/api/vt?*', route => { requested.push(route.request().url()); return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { id: hash }, _meta: { cache: { fromCache: true } } }) }); });
+    await page.route('**/api/vt?*', route => {
+      if (new URL(route.request().url()).searchParams.get('health') === '1') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ availableKeys: 100 }) });
+      }
+      requested.push(route.request().url());
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { id: hash }, _meta: { cache: { fromCache: true } } }) });
+    });
     await page.route('**/api/correlate?*', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ confidence: 10, scoring: { confidence: 10 } }) }));
     await page.getByRole('button', { name: /^(IoC Scan|IOC Review)$/ }).click();
-    await page.locator('#ioc-sample').setInputFiles({ name: 'abc.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('abc') });
-    await expect(page.locator('#ioc-input')).toHaveValue(hash);
+    await page.locator('input[type="file"]').setInputFiles({ name: 'hashes.txt', mimeType: 'text/plain', buffer: Buffer.from(`${hash}\n${hash.toUpperCase()}`) });
+    await expect(page.locator('#ioc-input')).toHaveValue(`${hash}\n${hash.toUpperCase()}`);
     await page.getByRole('button', { name: 'Scan 1', exact: true }).click();
     await expect(page.getByText(/Scan complete/)).toBeVisible();
     expect(requested.some(url => url.includes(hash))).toBeTruthy();
-    expect(requested.every(url => !url.includes('abc.bin'))).toBeTruthy();
+    expect(requested.every(url => !url.includes('hashes.txt'))).toBeTruthy();
   });
 
   test('dev IR list hides pre-existing shared production cases', async ({ page }) => {
@@ -174,10 +180,10 @@ test.describe('authenticated admin smoke', () => {
           vt_payload: {},
           corr_confidence: unknown ? null : lowRisk ? 20 : 0,
           corr_payload: unknown
-            ? {}
+            ? { scoring: { version: 7 } }
             : lowRisk
-              ? { confidence: 20, sources: [{ source: 'Abuse.ch', verdict: 'clean' }] }
-              : { confidence: 0, sources: [
+              ? { confidence: 20, verdict: 'LOW RISK', scoring: { version: 7 }, sources: [{ source: 'AbuseIPDB', verdict: 'lowrisk', score: 20 }] }
+              : { confidence: 70, verdict: 'MALICIOUS', scoring: { version: 7 }, sources: [
                   { source: 'AbuseIPDB', verdict: 'malicious', score: 100 },
                   { source: 'AlienVault OTX', verdict: 'malicious', score: 80 },
                 ] },
@@ -189,7 +195,7 @@ test.describe('authenticated admin smoke', () => {
     await page.goto('/result/disagreement-case');
     await expect(page.locator('.vt-card-header .verdict')).toHaveText(/MALICIOUS/);
     await expect(page.getByText('This IP is flagged as malicious')).toBeVisible();
-    await expect(page.getByText(/High-confidence or corroborated threat intelligence flagged/)).toBeVisible();
+    await expect(page.getByText(/Threat intelligence flagged this indicator as malicious under the risk policy/)).toBeVisible();
     await expect(page.getByText('This IP appears clean')).toHaveCount(0);
 
     await page.goto('/result/low-risk-case');

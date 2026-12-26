@@ -20,7 +20,7 @@ function payload(confidence, ageMs = 60_000) {
     // Freshness now keys off the payload's own observation time.
     correlatedAt: new Date(Date.now() - ageMs).toISOString(),
     sources: [{ source: 'VirusTotal', verdict: 'clean' }],
-    scoring: { version: 4 },
+    scoring: { version: 7 },
   };
 }
 
@@ -36,6 +36,7 @@ function stubDb({ row }) {
         eq(col, val) { seen.filters.push([col, val]); return chain; },
         maybeSingle: async () => ({ data: row, error: null }),
         update() { return { eq: async () => ({ error: null }) }; },
+        upsert: async () => ({ error: null }),
         is() { return chain; },
         range() { return chain; },
         order() { return chain; },
@@ -109,6 +110,14 @@ test('repeat IP scan still reads vt_ip_cache', async () => {
   });
   assert.deepEqual(db.seen.tables, ['vt_ip_cache']);
 });
+
+test('scoring version 5 forces a fresh correlation', () =>
+  withStubs(stubDb({ row: { ...freshRow('ip', 26), corr_payload: { ...payload(26), scoring: { version: 5 } } } }), async handler => {
+    const res = response();
+    await handler({ method: 'GET', query: { ioc: '192.0.2.55' } }, res);
+    assert.notEqual(res.body?.confidence, 26);
+    assert.equal(res.body.scoring.version, 7);
+  }));
 
 test('stale evidence is not served from cache', () =>
   withStubs(stubDb({ row: { ...freshRow('domain', 26), corr_payload: payload(26, 5 * 3_600_000) } }), async (handler) => {

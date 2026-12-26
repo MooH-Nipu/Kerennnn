@@ -57,10 +57,10 @@ test('live identity and auth responses carry database team memberships', () => {
   assert.match(adminUi, /u\.id === user\.id \? savedUser : u/);
 });
 
-test('utility tabs are global while Team Filter follows membership', () => {
+test('utility tabs are global while Team Filter and Reporting follow membership', () => {
   const permissions = source('src/lib/permissions.ts');
   const prefs = source('src/hooks/useTabPrefs.ts');
-  for (const tab of ['formatter', 'json', 'merger', 'daily-eod', 'cve', 'attack', 'redact']) {
+  for (const tab of ['formatter', 'json', 'merger', 'cve', 'attack', 'redact']) {
     assert.match(permissions, new RegExp(`'${tab}':\\s+null`));
   }
   assert.match(permissions, /if \(tab === 'pac-filter'\) return allowedTeams\.length > 0/);
@@ -68,6 +68,10 @@ test('utility tabs are global while Team Filter follows membership', () => {
   const eod = source('api/kibana-combined-report.js');
   assert.match(eod, /if \(!requireAuth\(req, res\)\) return/);
   assert.doesNotMatch(eod, /authEnabled\(\) &&/);
+  // Reporting is L1+PAC and L2 — enforced server-side, not only by hiding the tab.
+  assert.match(eod, /const REPORT_ROLES = \['admin', 'pac', 'l1', 'l2'\]/);
+  assert.match(eod, /requireCurrentRole\(req, res, supabase, REPORT_ROLES\)/);
+  assert.match(eod, /function hasReportingAccess\(auth\)/);
 });
 
 test('Charlie client listing and Team Filter authorize current memberships, not scalar role alone', () => {

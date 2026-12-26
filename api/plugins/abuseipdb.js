@@ -26,22 +26,31 @@ class AbuseIPDBPlugin extends TIPlugin {
     for (const key of keys) {
       try {
         const { status, data } = await httpGet(
-          `https://api.abuseipdb.com/api/v2/check?ipAddress=${encodeURIComponent(ip)}&maxAgeInDays=90`,
+          `https://api.abuseipdb.com/api/v2/check?ipAddress=${encodeURIComponent(ip)}&maxAgeInDays=90&verbose`,
           { Key: key, Accept: 'application/json' }
         );
         if (status === 429) { rateLimitedCount++; continue; }
         if (status !== 200)
           return { source: 'AbuseIPDB', error: `AbuseIPDB: ${data?.errors?.[0]?.detail || `HTTP ${status}`}` };
-        const d = data.data;
-        const score = d.abuseConfidenceScore || 0;
+        const d = data?.data;
+        const score = d?.abuseConfidenceScore;
+        if (!Number.isInteger(score) || score < 0 || score > 100)
+          return { source: 'AbuseIPDB', error: 'AbuseIPDB: invalid abuseConfidenceScore payload' };
         const reports = d.totalReports || 0;
-        const reportBoost = reports >= 25 ? 20 : reports >= 10 ? 10 : reports >= 3 ? 5 : 0;
-        const adjustedScore = Math.min(100, score + reportBoost);
-        const verdict = adjustedScore >= 50 ? 'malicious' : adjustedScore >= 20 ? 'suspicious' : 'clean';
+        const verdict = score >= 50 ? 'malicious' : score >= 35 ? 'suspicious' : score > 15 ? 'lowrisk' : 'clean';
+        // ponytail: latest 20 comments, 2000 chars each; use provider link for full reports.
+        const comments = Array.isArray(d.reports) ? d.reports.slice(0, 20).flatMap(report => {
+          if (typeof report?.comment !== 'string' || !report.comment.trim()) return [];
+          const comment = report.comment.trim();
+          const time = typeof report.reportedAt === 'string' ? Date.parse(report.reportedAt) : NaN;
+          return [{ comment: comment.slice(0, 2000), reportedAt: Number.isFinite(time) ? new Date(time).toISOString() : null,
+            truncated: comment.length > 2000 }];
+        }) : undefined;
         return {
           source: 'AbuseIPDB',
           verdict,
           score,
+          ...(comments ? { reports: comments, reportsTruncated: d.reports.length > 20 || reports > d.reports.length } : {}),
           keyPrefix: kp(key),
           weight: 0.20 * getTrustFactor('TRUST_ABUSEIPDB'),
           meta: {
