@@ -178,7 +178,7 @@ export function ResultPage({ id }: { id: string }) {
   const enrichment = corr?.sources?.find(s => s.source === 'Enrichment')?.meta ?? null;
 
   const corrConfidence = typeof corr?.confidence === 'number' ? corr.confidence : data.corr_confidence;
-  const currentScoring = corr?.scoring?.version === 6;
+  const currentScoring = corr?.scoring?.version === 7;
   const v = privateVerdict(isPrivateIp(iocValue), currentScoring
     ? operationalVerdict(vtVerdict, corrConfidence, corr?.sources, corr?.verdict, type)
     : { label: 'UNKNOWN', cls: 'verdict-unknown' });

@@ -85,14 +85,14 @@ test('syslog mixed formats, validation, raw preservation, export and narrow layo
   await iocs.getByRole('button').click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('user@bad.example');
   await page.locator('#log-input').fill('{"ip":"192.0.2.10","n":1}');
-  await expect(page.getByRole('textbox', { name: 'Highlighted output' })).toContainText('"ip": "192.0.2.10"');
+  await expect(page.getByRole('group', { name: 'Highlighted output' })).toContainText('"ip": "192.0.2.10"');
   await expect(page.locator('.ioc-mark').filter({ hasText: '192.0.2.10' })).toHaveCount(1);
   await page.getByRole('button', { name: 'Minify', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Highlighted output' })).toHaveText('{"ip":"192.0.2.10","n":1}');
+  await expect(page.getByRole('group', { name: 'Highlighted output' })).toHaveText('{"ip":"192.0.2.10","n":1}');
   await page.locator('#log-input').fill('{ "ip": "192.0.2.10" }\n{ "domain": "bad.example" }');
-  await expect(page.getByRole('textbox', { name: 'Highlighted output' })).toHaveText('{"ip":"192.0.2.10"}\n{"domain":"bad.example"}');
+  await expect(page.getByRole('group', { name: 'Highlighted output' })).toHaveText('{"ip":"192.0.2.10"}\n{"domain":"bad.example"}');
   await page.getByRole('button', { name: 'Beautify', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Highlighted output' })).toContainText('"domain": "bad.example"');
+  await expect(page.getByRole('group', { name: 'Highlighted output' })).toContainText('"domain": "bad.example"');
   await page.getByRole('button', { name: 'Extract IOCs', exact: true }).click();
   await page.locator('#log-input').fill('not JSON ' + indicators);
   await expect(page.getByRole('textbox', { name: 'Output', exact: true })).toHaveValue(/# IPs/);

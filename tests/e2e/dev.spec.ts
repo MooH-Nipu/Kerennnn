@@ -5,7 +5,7 @@ const password = () => requiredEnv('E2E_AUTO_PASSWORD');
 
 test('L1 receives global utilities without admin or team access', async ({ page }) => {
   await login(page, requiredEnv('E2E_AUTO_L1_USERNAME'), password());
-  for (const name of ['Formatter', 'Merger', 'JSON', 'CVE Lookup', 'ATT&CK']) {
+  for (const name of ['Formatter', 'Merger', 'Log Formatter', 'CVE Lookup', 'ATT&CK']) {
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
   }
   await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toHaveCount(0);

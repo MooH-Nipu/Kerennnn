@@ -97,4 +97,40 @@ for (const [score, label, chip] of [[0, 'CLEAN', 'Clean'], [15, 'CLEAN', 'Clean'
     await page.getByRole('button', { name: chip, exact: true }).click();
     await expect(page.locator('.vt-ioc-val', { hasText: '8.8.8.8' })).toHaveCount(0);
   });
+
+  test(`saved result details accept current scoring and display AbuseIPDB ${score}% as ${label}`, async ({ page }) => {
+    await stubApp(page);
+    await page.route('**/api/ip-cache/by-id?*', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ item: {
+        ip: '8.8.8.8', ioc_type: 'ip', vt_stats: {}, vt_payload: {},
+        corr_confidence: score >= 50 ? 70 : score >= 35 ? 40 : score > 15 ? 15 : 0,
+        corr_payload: {
+          verdict: label, scoring: { version: 7 },
+          sources: [{ source: 'AbuseIPDB', score, verdict: score >= 50 ? 'malicious' : score >= 35 ? 'suspicious' : score > 15 ? 'lowrisk' : 'clean' }],
+        },
+        first_scanned_at: new Date().toISOString(),
+      } }),
+    }));
+    await page.goto('/result/current-policy');
+    await expect(page.locator('.vt-card-header .verdict')).toHaveText(`● ${label}`);
+    await expect(page.getByText(/Stale scoring methodology/)).toHaveCount(0);
+  });
 }
+
+test('saved result details require a rescan for the previous scoring policy', async ({ page }) => {
+  await stubApp(page);
+  await page.route('**/api/ip-cache/by-id?*', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ item: {
+      ip: '8.8.8.8', ioc_type: 'ip', vt_stats: {}, vt_payload: {}, corr_confidence: 15,
+      corr_payload: { confidence: 15, verdict: 'LOW RISK', scoring: { version: 6 }, sources: [{ source: 'AbuseIPDB', score: 15, verdict: 'lowrisk' }] },
+      first_scanned_at: new Date().toISOString(),
+    } }),
+  }));
+  await page.goto('/result/previous-policy');
+  await expect(page.locator('.vt-card-header .verdict')).toHaveText('● UNKNOWN');
+  await expect(page.getByText(/Stale scoring methodology/)).toBeVisible();
+});
