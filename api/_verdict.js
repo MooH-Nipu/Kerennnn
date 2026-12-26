@@ -70,7 +70,7 @@ function operationalVerdict(vtVerdict, confidence, sources, iocType, serverVerdi
   const abuse = iocType === 'ip' ? valid.find(s => s.source === 'AbuseIPDB')?.score ?? -1 : -1;
   if (vtVerdict === 'MALICIOUS' || confidence >= 70 || abuse >= 50 || independent >= 2) return 'MALICIOUS';
   if (vtVerdict === 'SUSPICIOUS' || confidence >= 40 || abuse >= 35 || malicious.length || valid.some(s => s.verdict === 'suspicious')) return 'SUSPICIOUS';
-  if (confidence >= 15 || abuse >= 0 || valid.some(s => s.verdict === 'lowrisk')) return 'LOW RISK';
+  if (confidence >= 15 || abuse > 15 || valid.some(s => s.verdict === 'lowrisk')) return 'LOW RISK';
   if ((vtVerdict === 'CLEAN' && iocType !== 'ip') || valid.some(s => s.verdict === 'clean')) return 'CLEAN';
   return 'UNKNOWN';
 }

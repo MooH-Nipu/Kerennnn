@@ -689,7 +689,7 @@ module.exports = async function handler(req, res) {
     sources: visibleResults,
     // Versioned scoring metadata invalidates stale cached methodology.
     scoring: {
-      version: 6,
+      version: 7,
       scoreKind: 'policy-risk-score',
       coverage: optimized.coverage,
       bayesian: optimized.bayesian,

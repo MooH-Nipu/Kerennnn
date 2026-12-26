@@ -113,7 +113,7 @@ describe('cached correlation completeness', () => {
   });
 
   test('correlation with successful current-version sources can be reused', () => {
-    const payload = { scoring: { version: 6 }, sources: [
+    const payload = { scoring: { version: 7 }, sources: [
       { source: 'VirusTotal', verdict: 'clean' },
       { source: 'AbuseIPDB', verdict: 'clean' },
     ] };
@@ -121,7 +121,7 @@ describe('cached correlation completeness', () => {
   });
 
   test('legacy correlation is refreshed after verdict methodology changes', () => {
-    assert.equal(isCompleteCorrelationPayload({ scoring: { version: 6, coverage: { vt: 'unavailable' } }, sources: [{ source: 'AbuseIPDB', verdict: 'malicious', score: 100 }] }), false);
+    assert.equal(isCompleteCorrelationPayload({ scoring: { version: 7, coverage: { vt: 'unavailable' } }, sources: [{ source: 'AbuseIPDB', verdict: 'malicious', score: 100 }] }), false);
     const payload = { sources: [
       { source: 'VirusTotal', verdict: 'suspicious' },
       { source: 'AbuseIPDB', verdict: 'clean' },
@@ -134,6 +134,11 @@ describe('cached correlation completeness', () => {
       { source: 'VirusTotal', verdict: 'malicious' },
       { source: 'AbuseIPDB', verdict: 'malicious' },
     ] };
+    assert.equal(isCompleteCorrelationPayload(payload), false);
+  });
+
+  test('pre-CLEAN-band AbuseIPDB correlations are refreshed after the policy change', () => {
+    const payload = { scoring: { version: 6 }, sources: [{ source: 'AbuseIPDB', verdict: 'lowrisk', score: 15 }] };
     assert.equal(isCompleteCorrelationPayload(payload), false);
   });
 });

@@ -1,6 +1,6 @@
 'use strict';
 
-const SCORING_VERSION = 6;
+const SCORING_VERSION = 7;
 
 // Failed source rows stay visible to analysts, but must never make cache final.
 // Version mismatch forces one fresh correlation after methodology changes.

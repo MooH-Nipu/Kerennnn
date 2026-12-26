@@ -8,7 +8,7 @@ const paths = ['./plugins', './_supabase', './_auth', './_usage', './_scan-budge
 const originals = new Map(paths.map(p => [p, require.cache[p]]));
 const put = (index, exports) => { const p = paths[index]; require.cache[p] = { id: p, filename: p, loaded: true, exports }; };
 
-test('handler runs every configured IP TI source, persists v6, and alerts on raw 50+', async () => {
+test('handler runs every configured IP TI source, persists v7, and alerts on raw 50+', async () => {
   let rows;
   let saved;
   let called;
@@ -38,10 +38,10 @@ test('handler runs every configured IP TI source, persists v6, and alerts on raw
   const handler = require('./correlate');
   try {
     for (const available of [false, true]) {
-      for (const [raw, verdict] of [[0, 'LOW RISK'], [1, 'LOW RISK'], [34, 'LOW RISK'], [35, 'SUSPICIOUS'], [49, 'SUSPICIOUS'], [50, 'MALICIOUS'], [51, 'MALICIOUS'], [100, 'MALICIOUS']]) {
+      for (const [raw, verdict] of [[0, 'CLEAN'], [1, 'CLEAN'], [14, 'CLEAN'], [15, 'CLEAN'], [16, 'LOW RISK'], [34, 'LOW RISK'], [35, 'SUSPICIOUS'], [49, 'SUSPICIOUS'], [50, 'MALICIOUS'], [51, 'MALICIOUS'], [100, 'MALICIOUS']]) {
         rows = [
           available ? { source: 'VirusTotal', verdict: 'clean', weight: 0.3, meta: { Harmless: 40, 'Total Engines': 70 } } : { source: 'VirusTotal', error: 'HTTP 429' },
-          { source: 'AbuseIPDB', score: raw, weight: 0.2, keyPrefix: 'offline-prefix', verdict: raw >= 50 ? 'malicious' : raw >= 35 ? 'suspicious' : 'lowrisk', meta: { 'Total Reports': 5000 } },
+          { source: 'AbuseIPDB', score: raw, weight: 0.2, keyPrefix: 'offline-prefix', verdict: raw >= 50 ? 'malicious' : raw >= 35 ? 'suspicious' : raw > 15 ? 'lowrisk' : 'clean', meta: { 'Total Reports': 5000 } },
           { source: 'AlienVault OTX', verdict: 'clean', score: 0, weight: 0.15 },
           { source: 'Abuse.ch', verdict: 'clean', score: 0, weight: 0.2 },
           { source: 'Enrichment', meta: { Org: 'DigitalOcean' } },
@@ -53,7 +53,7 @@ test('handler runs every configured IP TI source, persists v6, and alerts on raw
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(res.statusCode, 200);
         assert.equal(res.body.verdict, verdict);
-        assert.equal(res.body.scoring.version, 6);
+        assert.equal(res.body.scoring.version, 7);
         assert.deepEqual(called, rows.map(row => row.source));
         assert.equal(res.body.sources.length, rows.length);
         assert.equal(res.body.sources.some(s => 'keyPrefix' in s), false);

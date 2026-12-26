@@ -56,7 +56,7 @@ curl -s -X POST http://localhost:3000/api/v1/scan \
 
 `verdict` matches the UI: `MALICIOUS`, `SUSPICIOUS`, `LOW RISK`, `CLEAN`, or `UNKNOWN`.
 Private/reserved IPs use `PRIVATE` unless malicious or suspicious evidence overrides it.
-For IPs, valid raw AbuseIPDB 0–34 sets at least LOW RISK, 35–49 at least SUSPICIOUS,
+For IPs, valid raw AbuseIPDB 0–15 is CLEAN, 16–34 sets at least LOW RISK, 35–49 at least SUSPICIOUS,
 and 50–100 MALICIOUS, whether VT is available or not. Stronger verified TI can
 raise severity. These are application policy bands, not AbuseIPDB's recommendation.
 Missing, malformed, errored or skipped scores never become a valid zero.

@@ -14,7 +14,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync(`${__dirname}/../src/lib/i
 }).outputText, { module: moduleStub, exports: moduleStub.exports, URL });
 const ui = moduleStub.exports;
 const abuse = score => ({ source: 'AbuseIPDB', score, weight: 0.2,
-  verdict: score >= 50 ? 'malicious' : score >= 35 ? 'suspicious' : 'lowrisk',
+  verdict: score >= 50 ? 'malicious' : score >= 35 ? 'suspicious' : score > 15 ? 'lowrisk' : 'clean',
   meta: { 'Total Reports': 5000, ISP: 'DigitalOcean', 'Usage Type': 'Hosting' } });
 const noHits = [
   { source: 'AlienVault OTX', verdict: 'clean', score: 0, meta: { 'Pulse Count': 0 } },
@@ -33,7 +33,7 @@ const scoreRows = rows => calculateOptimizedConfidence(rows, collectRiskFactors(
 });
 
 for (const [mode, vt, vtLabel] of modes) {
-  for (const [raw, expected, min, max] of [[0, 'LOW RISK', 15, 39], [1, 'LOW RISK', 15, 39], [34, 'LOW RISK', 15, 39], [35, 'SUSPICIOUS', 40, 69], [49, 'SUSPICIOUS', 40, 69], [50, 'MALICIOUS', 70, 100], [51, 'MALICIOUS', 70, 100], [100, 'MALICIOUS', 70, 100]]) {
+  for (const [raw, expected, min, max] of [[0, 'CLEAN', 0, 14], [1, 'CLEAN', 0, 14], [14, 'CLEAN', 0, 14], [15, 'CLEAN', 0, 14], [16, 'LOW RISK', 15, 39], [34, 'LOW RISK', 15, 39], [35, 'SUSPICIOUS', 40, 69], [49, 'SUSPICIOUS', 40, 69], [50, 'MALICIOUS', 70, 100], [51, 'MALICIOUS', 70, 100], [100, 'MALICIOUS', 70, 100]]) {
     test(`VT ${mode} + all remaining TI + raw ${raw} => ${expected}`, async () => {
       const rows = [vt, abuse(raw), ...noHits];
       const result = scoreRows(rows);
@@ -48,7 +48,7 @@ for (const [mode, vt, vtLabel] of modes) {
         invoke: async handler => handler === 'vt'
           ? mode === 'healthy' ? { status: 200, body: { data: { attributes: { last_analysis_stats: { harmless: 40, undetected: 30 } } } } }
             : { status: 503, body: { error: vt.error || 'No API key' } }
-          : { status: 200, body: { ...result, scoring: { version: 6, coverage: result.coverage }, sources: rows } },
+          : { status: 200, body: { ...result, scoring: { version: 7, coverage: result.coverage }, sources: rows } },
       });
       assert.equal(out.results[0].verdict, expected);
       assert.equal(out.results[0].confidence, result.confidence);
@@ -81,7 +81,7 @@ test('no-hit/context/errors never manufacture clean or elevated risk', () => {
   assert.equal(scoreRows([healthy, ...noHits]).verdict, 'CLEAN');
 });
 
-test('missing, invalid or failed AbuseIPDB data never becomes zero-score LOW RISK', () => {
+test('missing, invalid or failed AbuseIPDB data never becomes zero-score CLEAN', () => {
   const invalid = [undefined, null, '', '0', -1, 101, 0.5, false, NaN, Infinity];
   const rows = invalid.map(score => ({ ...abuse(0), score }));
   rows.push({ ...abuse(0), error: 'HTTP 429' }, { ...abuse(0), skipped: true });
@@ -115,7 +115,7 @@ test('late positive VT cannot be hidden by a weaker correlation verdict', () => 
 
 test('server and client fallback agree without a new aggregate verdict', () => {
   for (const [mode, vt, label] of modes) {
-    for (const raw of [0, 1, 34, 35, 49, 50, 51, 100]) {
+    for (const raw of [0, 1, 14, 15, 16, 34, 35, 49, 50, 51, 100]) {
       const rows = [vt, abuse(raw), ...noHits];
       assert.equal(ui.operationalVerdict({ label, cls: '' }, 0, rows, undefined, 'ip').label, serverVerdict(label, 0, rows, 'ip'), `${mode}/${raw}`);
     }

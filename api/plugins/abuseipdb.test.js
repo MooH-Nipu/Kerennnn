@@ -21,7 +21,7 @@ after(() => {
   }
 });
 
-for (const [score, verdict] of [[0, 'lowrisk'], [1, 'lowrisk'], [34, 'lowrisk'], [35, 'suspicious'], [49, 'suspicious'], [50, 'malicious'], [51, 'malicious'], [100, 'malicious']]) {
+for (const [score, verdict] of [[0, 'clean'], [1, 'clean'], [14, 'clean'], [15, 'clean'], [16, 'lowrisk'], [34, 'lowrisk'], [35, 'suspicious'], [49, 'suspicious'], [50, 'malicious'], [51, 'malicious'], [100, 'malicious']]) {
   test(`raw AbuseIPDB ${score} stays ${verdict} regardless of report count`, async () => {
     for (const reports of [0, 3, 10, 25, 5000]) {
       response = { data: { abuseConfidenceScore: score, totalReports: reports, numDistinctUsers: 12, lastReportedAt: '2026-12-24T12:00:00Z', countryCode: 'NL' } };
@@ -43,7 +43,7 @@ test('verbose reports expose bounded plain-text comments without changing the ve
   ] } };
   const result = await new AbuseIPDBPlugin().check('182.3.7.23');
   assert.equal(new URL(requestedUrl).searchParams.has('verbose'), true);
-  assert.equal(result.verdict, 'lowrisk');
+  assert.equal(result.verdict, 'clean');
   assert.equal(result.score, 0);
   assert.deepEqual(result.reports, [{ reportedAt: '2026-12-24T12:00:00.000Z', comment, truncated: false }]);
   assert.equal(result.reportsTruncated, false);

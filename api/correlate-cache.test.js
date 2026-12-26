@@ -20,7 +20,7 @@ function payload(confidence, ageMs = 60_000) {
     // Freshness now keys off the payload's own observation time.
     correlatedAt: new Date(Date.now() - ageMs).toISOString(),
     sources: [{ source: 'VirusTotal', verdict: 'clean' }],
-    scoring: { version: 6 },
+    scoring: { version: 7 },
   };
 }
 
@@ -116,7 +116,7 @@ test('scoring version 5 forces a fresh correlation', () =>
     const res = response();
     await handler({ method: 'GET', query: { ioc: '192.0.2.55' } }, res);
     assert.notEqual(res.body?.confidence, 26);
-    assert.equal(res.body.scoring.version, 6);
+    assert.equal(res.body.scoring.version, 7);
   }));
 
 test('stale evidence is not served from cache', () =>

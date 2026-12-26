@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 
-async function stubApp(page: Page, options: { providerFailure?: boolean; historyOutage?: () => boolean } = {}) {
+async function stubApp(page: Page, options: { providerFailure?: boolean; historyOutage?: () => boolean; abuseScore?: number } = {}) {
   const state = { vtCalls: 0, historyWrites: 0 };
   await page.route('**/api/**', async route => {
     const request = route.request();
@@ -25,7 +25,14 @@ async function stubApp(page: Page, options: { providerFailure?: boolean; history
           else body = { data: { attributes: { last_analysis_stats: { harmless: 80, malicious: state.vtCalls > 1 ? 8 : 0, undetected: 10 } } } };
         }
         break;
-      case '/api/correlate': body = { confidence: null, sources: [] }; break;
+      case '/api/correlate': {
+        const score = options.abuseScore;
+        body = score === undefined ? { confidence: null, sources: [] } : {
+          confidence: score >= 50 ? 70 : score >= 35 ? 40 : score > 15 ? 15 : 0,
+          sources: [{ source: 'AbuseIPDB', score, verdict: score >= 50 ? 'malicious' : score >= 35 ? 'suspicious' : score > 15 ? 'lowrisk' : 'clean' }],
+        };
+        break;
+      }
       default: throw new Error(`Unexpected API request ${request.method()} ${url.pathname}`);
     }
     await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -78,3 +85,16 @@ test('an offline history entry survives a failed import and retries after reload
   await expect.poll(() => page.evaluate(() => localStorage.getItem('socToolboxScanHistory'))).toBeNull();
   expect(await page.evaluate(() => localStorage.getItem('socToolboxScanHistoryImported'))).toBe('1');
 });
+
+for (const [score, label, chip] of [[0, 'CLEAN', 'Clean'], [15, 'CLEAN', 'Clean'], [16, 'LOW RISK', 'Low Risk'], [35, 'SUSPICIOUS', 'Suspicious'], [50, 'MALICIOUS', 'Malicious']] as const) {
+  test(`AbuseIPDB ${score}% displays ${label} and follows its verdict filter during a VT outage`, async ({ page }) => {
+    await stubApp(page, { providerFailure: true, abuseScore: score });
+    await page.goto('/');
+    await scan(page);
+    await expect(page.locator('.verdict', { hasText: label })).toBeVisible();
+    await page.getByRole('button', { name: 'Expand scan result', exact: true }).click();
+    await expect(page.locator('.source-verdict', { hasText: label })).toBeVisible();
+    await page.getByRole('button', { name: chip, exact: true }).click();
+    await expect(page.locator('.vt-ioc-val', { hasText: '8.8.8.8' })).toHaveCount(0);
+  });
+}

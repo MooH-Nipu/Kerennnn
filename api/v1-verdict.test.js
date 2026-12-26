@@ -10,7 +10,7 @@ const cachedRow = {
   vt_stats: { malicious: 9 },
   vt_payload: { last_analysis_stats: { malicious: 9, suspicious: 2, undetected: 60 }, country: 'NL' },
   corr_confidence: 78,
-  corr_payload: { confidence: 78, verdict: 'MALICIOUS', scoring: { version: 6 }, correlatedAt: new Date().toISOString(), sources: [{ source: 'VirusTotal', verdict: 'malicious', score: 78 }], riskFactors: [] },
+  corr_payload: { confidence: 78, verdict: 'MALICIOUS', scoring: { version: 7 }, correlatedAt: new Date().toISOString(), sources: [{ source: 'VirusTotal', verdict: 'malicious', score: 78 }], riskFactors: [] },
   last_scanned_at: new Date().toISOString(),
 };
 
@@ -61,8 +61,8 @@ test('old scoring cache is stale and UNKNOWN, with raw evidence retained', async
 });
 
 test('current partial TI matches fresh scan verdict but is not a complete cache', async () => {
-  for (const [raw, verdict, confidence] of [[0, 'LOW RISK', 15], [1, 'LOW RISK', 15], [34, 'LOW RISK', 39], [35, 'SUSPICIOUS', 40], [49, 'SUSPICIOUS', 69], [50, 'MALICIOUS', 70], [51, 'MALICIOUS', 70], [100, 'MALICIOUS', 90]]) {
-    const sources = [{ source: 'VirusTotal', error: 'HTTP 429' }, { source: 'AbuseIPDB', score: raw, verdict: raw >= 50 ? 'malicious' : raw >= 35 ? 'suspicious' : 'lowrisk' }];
+  for (const [raw, verdict, confidence] of [[0, 'CLEAN', 0], [1, 'CLEAN', 1], [14, 'CLEAN', 14], [15, 'CLEAN', 14], [16, 'LOW RISK', 15], [34, 'LOW RISK', 39], [35, 'SUSPICIOUS', 40], [49, 'SUSPICIOUS', 69], [50, 'MALICIOUS', 70], [51, 'MALICIOUS', 70], [100, 'MALICIOUS', 90]]) {
+    const sources = [{ source: 'VirusTotal', error: 'HTTP 429' }, { source: 'AbuseIPDB', score: raw, verdict: raw >= 50 ? 'malicious' : raw >= 35 ? 'suspicious' : raw > 15 ? 'lowrisk' : 'clean' }];
     const row = { ...cachedRow, vt_verdict: null, vt_payload: {}, vt_stats: {}, corr_payload: { ...cachedRow.corr_payload, verdict, confidence, sources } };
     const res = fakeRes();
     await install(row)(req(), res);

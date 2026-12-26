@@ -178,7 +178,7 @@ export function operationalVerdict(
   if (vtVerdict.label === 'SUSPICIOUS' || (Number.isFinite(confidence) && confidence! >= 40) || abuse >= 35 || malicious >= 1 || suspicious >= 1) {
     return OPERATIONAL_VERDICTS.SUSPICIOUS;
   }
-  if ((Number.isFinite(confidence) && confidence! >= 15) || abuse >= 0 || valid.some(s => s.verdict === 'lowrisk')) return OPERATIONAL_VERDICTS['LOW RISK'];
+  if ((Number.isFinite(confidence) && confidence! >= 15) || abuse > 15 || valid.some(s => s.verdict === 'lowrisk')) return OPERATIONAL_VERDICTS['LOW RISK'];
   if ((vtVerdict.label === 'CLEAN' && iocType !== 'ip') || valid.some(source => source.verdict === 'clean')) {
     return OPERATIONAL_VERDICTS.CLEAN;
   }

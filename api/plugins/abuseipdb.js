@@ -37,7 +37,7 @@ class AbuseIPDBPlugin extends TIPlugin {
         if (!Number.isInteger(score) || score < 0 || score > 100)
           return { source: 'AbuseIPDB', error: 'AbuseIPDB: invalid abuseConfidenceScore payload' };
         const reports = d.totalReports || 0;
-        const verdict = score >= 50 ? 'malicious' : score >= 35 ? 'suspicious' : 'lowrisk';
+        const verdict = score >= 50 ? 'malicious' : score >= 35 ? 'suspicious' : score > 15 ? 'lowrisk' : 'clean';
         // ponytail: latest 20 comments, 2000 chars each; use provider link for full reports.
         const comments = Array.isArray(d.reports) ? d.reports.slice(0, 20).flatMap(report => {
           if (typeof report?.comment !== 'string' || !report.comment.trim()) return [];
