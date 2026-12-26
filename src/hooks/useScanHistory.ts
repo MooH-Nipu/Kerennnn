@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import type { ScanItem } from '../types/vt';
 import type { ScanHistoryEntry } from '../types/api';
 import { api } from '../lib/api';
@@ -40,12 +40,35 @@ function saveLocal(entries: HistoryEntry[]) {
   try { localStorage.setItem(LS_KEY, JSON.stringify(entries.slice(0, MAX))); } catch { /* ignore quota */ }
 }
 
+let importInFlight: Promise<void> | null = null;
+
+export function importLocalHistory(): Promise<void> {
+  if (importInFlight) return importInFlight;
+  importInFlight = (async () => {
+    // Remove each row only after its cloud write succeeds. A failed or partial
+    // import remains recoverable and the next mount can retry the remaining rows.
+    const pending = [...loadLocal()];
+    while (pending.length) {
+      const entry = pending[pending.length - 1];
+      try { await api.history.add(entry.input, entry.count, entry.items); }
+      catch { return; }
+      pending.pop();
+      saveLocal(loadLocal().filter(row => row.id !== entry.id));
+    }
+    if (loadLocal().length) return;
+    try {
+      localStorage.setItem(LS_IMPORTED_KEY, '1');
+      localStorage.removeItem(LS_KEY);
+    } catch { /* storage unavailable; cloud writes already succeeded */ }
+  })().finally(() => { importInFlight = null; });
+  return importInFlight;
+}
+
 export function useScanHistory() {
   const { ready, authed } = useAuthState();
   const cloud = ready && authed;
   const [entries, setEntries] = useState<HistoryEntry[]>(loadLocal);
   const [search, setSearch] = useState('');
-  const importedRef = useRef(false);
 
   // Once authenticated: run the one-time localStorage→cloud import, then load
   // the user's cloud history. On any failure we keep the localStorage view.
@@ -54,21 +77,11 @@ export function useScanHistory() {
     let cancelled = false;
 
     (async () => {
-      if (!importedRef.current && localStorage.getItem(LS_IMPORTED_KEY) !== '1') {
-        importedRef.current = true;
-        // Claim the import synchronously so a second hook instance (or reload)
-        // can't run it again and create duplicates.
-        try { localStorage.setItem(LS_IMPORTED_KEY, '1'); } catch { /* ignore */ }
-        // Oldest first so cloud created_at order matches the original sequence.
-        for (const e of [...loadLocal()].reverse()) {
-          try { await api.history.add(e.input, e.count, e.items); } catch { /* best-effort */ }
-        }
-        try { localStorage.removeItem(LS_KEY); } catch { /* ignore */ }
-      }
+      if (loadLocal().length) await importLocalHistory();
 
       try {
         const res = await api.history.list(MAX);
-        if (!cancelled) setEntries(res.entries.map(fromServer));
+        if (!cancelled) setEntries([...loadLocal(), ...res.entries.map(fromServer)].slice(0, MAX));
       } catch { /* keep local fallback view */ }
     })();
 
@@ -96,7 +109,7 @@ export function useScanHistory() {
       setEntries(prev => prev.map(e => (e.id === optimistic.id ? fromServer(res.entry) : e)));
     } catch {
       // Cloud write failed → keep the optimistic entry and persist it locally.
-      setEntries(prev => { saveLocal(prev); return prev; });
+      saveLocal([optimistic, ...loadLocal()].slice(0, MAX));
     }
   }, [cloud]);
 

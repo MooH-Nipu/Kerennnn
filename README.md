@@ -60,15 +60,34 @@ Apply SQL in this order:
 
 1. [supabase/app_users.sql](supabase/app_users.sql)
 2. [supabase/vt_ip_cache.sql](supabase/vt_ip_cache.sql)
-3. [supabase/login_attempts.sql](supabase/login_attempts.sql)
-4. [supabase/audit_log.sql](supabase/audit_log.sql)
-5. [supabase/team_filter.sql](supabase/team_filter.sql)
-6. [supabase/security_hardening.sql](supabase/security_hardening.sql)
-7. [supabase/charlie_multi_client_filter.sql](supabase/charlie_multi_client_filter.sql)
-8. [supabase/multi_team_access.sql](supabase/multi_team_access.sql)
-9. [supabase/scan_history.sql](supabase/scan_history.sql)
-10. [supabase/storage_retention.sql](supabase/storage_retention.sql)
-11. [supabase/ir_case_workspace.sql](supabase/ir_case_workspace.sql) — creates base `ir_cases` on fresh installs; additive on existing databases. Apply before deploying Tier 1 IR workspace.
+3. [supabase/vt_ip_cache_add_identifier.sql](supabase/vt_ip_cache_add_identifier.sql)
+4. [supabase/vt_ip_cache_add_correlation.sql](supabase/vt_ip_cache_add_correlation.sql)
+5. [supabase/vt_ioc_cache.sql](supabase/vt_ioc_cache.sql)
+6. [supabase/login_attempts.sql](supabase/login_attempts.sql)
+7. [supabase/audit_log.sql](supabase/audit_log.sql)
+8. [supabase/team_filter.sql](supabase/team_filter.sql)
+9. [supabase/security_hardening.sql](supabase/security_hardening.sql)
+10. [supabase/charlie_multi_client_filter.sql](supabase/charlie_multi_client_filter.sql)
+11. [supabase/multi_team_access.sql](supabase/multi_team_access.sql)
+12. [supabase/api_keys.sql](supabase/api_keys.sql)
+13. [supabase/api_usage.sql](supabase/api_usage.sql)
+14. [supabase/api_usage_aggregation.sql](supabase/api_usage_aggregation.sql)
+15. [supabase/ip_scan_events.sql](supabase/ip_scan_events.sql)
+16. [supabase/user_prefs.sql](supabase/user_prefs.sql)
+17. [supabase/user_prefs_navigation_labels.sql](supabase/user_prefs_navigation_labels.sql)
+18. [supabase/user_webhooks.sql](supabase/user_webhooks.sql)
+19. [supabase/scan_history.sql](supabase/scan_history.sql)
+20. [supabase/storage_retention.sql](supabase/storage_retention.sql)
+21. [supabase/ir_case_workspace.sql](supabase/ir_case_workspace.sql) — creates base `ir_cases` on fresh installs; additive on existing databases.
+22. [supabase/security_rls_and_integrity.sql](supabase/security_rls_and_integrity.sql) — adds session versions and database access controls.
+23. [supabase/bugfix_integrity.sql](supabase/bugfix_integrity.sql) — stable IR owner IDs and automatic session revocation on password changes. Apply before deploying this release, including on existing installations.
+
+For an existing installation, back up `app_users` and `ir_cases`, then apply the
+two integrity migrations above before deploying the new application. IR owners
+are backfilled once using current usernames; development cases use their existing
+creator IDs. Cases whose original owner can no longer be identified need an
+administrator to assign `created_by_id` explicitly. Later renames or username
+reuse do not change ownership.
 
 `multi_team_access.sql` is additive: it keeps `app_users.role` and legacy RPC signatures intact while adding PAC/CHARLIE memberships. Apply it before deploying app code that reads `team_access`.
 
@@ -161,14 +180,16 @@ Threat-intelligence credentials stay server-side. Frontend calls same-origin `/a
 ## Scripts
 
 - `npm test` — run all Node tests under `api/` (`node --test api/`)
+- Database regression tests use embedded PostgreSQL (PGlite), with no server credentials or Docker required.
 - `npm run lint` — ESLint on `api/` and `src/`
 - `npm run typecheck` — `tsc --noEmit`
 - `npm run test:e2e:dev` — desktop+narrow Playwright suite with exact synthetic-user cleanup
 - `npm run test:e2e:prod` — read-only desktop+narrow production smoke; mutating API requests are blocked
+- `npm run test:e2e:local` — desktop+narrow browser regressions against a local build with mocked APIs; no server credentials required (`npx playwright install chromium` once).
 - `npm run release:check` — source gates, fresh dev Docker build, and full dev browser E2E
 - `npm run format` — Prettier write for `api/**/*.js` and `src/**/*.{ts,tsx}`
 
-CI runs lint → typecheck → tests → build → browser-suite discovery on every push/PR
+CI runs lint → typecheck → tests → build → local browser regressions → browser-suite discovery on every push/PR
 (see `.github/workflows/ci.yml`). Dev and production currently share Supabase, so only dev synthetic fixtures mutate data; production smoke is read-only.
 
 ## Deploy

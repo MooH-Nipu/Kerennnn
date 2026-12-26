@@ -21,9 +21,8 @@ const { parseMalwareBazaar } = require('./plugins/malwarebazaar');
 // URLScan and paid its 8-33s submit+poll cycle again.
 //
 // Freshness comes from the correlation's OWN timestamp (payload.correlatedAt),
-// not from the row's last_scanned_at: vt.js is insert-only for domain/hash by
-// design, so that column stays at the first-ever VT scan and made every row look
-// permanently stale. The row's vt_verdict still picks the TTL tier, so a
+// not from the row's last_scanned_at, which tracks VT rather than correlation.
+// The row's vt_verdict still picks the TTL tier, so a
 // malicious correlation is kept 24h while clean evidence is re-checked hourly.
 // Returns the cached correlate payload, or null when there's no fresh row.
 async function corrFromCache(ioc, type) {
@@ -653,8 +652,7 @@ module.exports = async function handler(req, res) {
     type,
     confidence,
     // Observation time of THIS correlation. The cache freshness check reads this
-    // rather than the row's vt_* timestamps, which vt.js leaves untouched for
-    // domain/hash (insert-only by design) and which therefore never advance.
+    // rather than the row's vt_* timestamps, which track a separate lookup.
     correlatedAt: new Date().toISOString(),
     baselineConfidence: baseline,
     floor,
@@ -681,9 +679,9 @@ module.exports = async function handler(req, res) {
     try {
       const cacheRow = { corr_confidence: confidence, corr_payload: responsePayload };
       if (type === 'ip') {
-        await supabase.from('vt_ip_cache').update(cacheRow).eq('ip', ioc);
+        await supabase.from('vt_ip_cache').upsert({ ip: ioc, ...cacheRow }, { onConflict: 'ip' });
       } else {
-        await supabase.from('vt_ioc_cache').update(cacheRow).eq('ioc_type', type).eq('ioc', ioc);
+        await supabase.from('vt_ioc_cache').upsert({ ioc, ioc_type: type, ...cacheRow }, { onConflict: 'ioc_type,ioc' });
       }
     } catch { /* best-effort; scan response remains authoritative */ }
   }

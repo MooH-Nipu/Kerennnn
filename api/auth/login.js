@@ -50,11 +50,23 @@ module.exports = async function handler(req, res) {
     });
   }
 
-  const { data: user } = await supabase
+  let { data: user, error } = await supabase
     .from('app_users')
     .select('id, username, password_hash, role, team_access, session_version')
     .eq('username', username)
     .single();
+
+  // Keep older databases usable during the additive session-version rollout.
+  if (error && /session_version/i.test(error.message || '')) {
+    ({ data: user, error } = await supabase
+      .from('app_users')
+      .select('id, username, password_hash, role, team_access')
+      .eq('username', username)
+      .single());
+  }
+  if (error && error.code !== 'PGRST116') {
+    return res.status(503).json({ error: 'Unable to validate current account.' });
+  }
 
   // Always run bcrypt regardless of whether user exists to prevent timing-based enumeration
   const hashToCheck = user?.password_hash || '$2a$12$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234';

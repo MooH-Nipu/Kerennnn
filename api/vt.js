@@ -125,7 +125,7 @@ module.exports = async function handler(req, res) {
           .eq('ip', ioc)
           .maybeSingle();
 
-        if (cached && cached.vt_payload && isFreshCacheRow(cached)) {
+        if (cached?.vt_payload?.last_analysis_stats && isFreshCacheRow(cached)) {
           return res.status(200).json({
             data: { attributes: cached.vt_payload },
             _meta: {
@@ -202,10 +202,14 @@ module.exports = async function handler(req, res) {
   let badKeyCount = 0;
 
   for (let i = 0; i < apiKeys.length; i++) {
+    if (!hasVtDailyBudget()) {
+      return res.status(429).json({ error: { code: 'VT_DAILY_POOL_EXHAUSTED', message: 'The shared daily VirusTotal quota is exhausted.', retryable: false } });
+    }
     const keyPrefix = apiKeys[i].slice(0, 8) + '…';
     // Every attempt is a real billed request, including the ones that fail on
     // quota/rate-limit, so count it against the shared pool before sending.
     consumeVtDailyBudget();
+    const requestStartedAt = new Date().toISOString();
     try {
       const { status, data } = await httpGet(
         vtUrl,
@@ -310,8 +314,6 @@ module.exports = async function handler(req, res) {
                   vt_verdict: vtVerdict,
                   vt_stats: vtStats,
                   vt_payload: vtPayload,
-                  corr_confidence: null,
-                  corr_payload: {},
                 })
                 .eq('ip', ioc);
               if (updateError) throw updateError;
@@ -320,7 +322,7 @@ module.exports = async function handler(req, res) {
             } else {
               const { data: inserted } = await supabase
                 .from('vt_ip_cache')
-                .insert({
+                .upsert({
                   ip: ioc,
                   scan_count: 1,
                   first_scanned_at: nowIso,
@@ -328,13 +330,19 @@ module.exports = async function handler(req, res) {
                   vt_verdict: vtVerdict,
                   vt_stats: vtStats,
                   vt_payload: vtPayload,
-                })
+                }, { onConflict: 'ip' })
                 .select('id')
                 .maybeSingle();
               data._meta.cache.scanCount = 1;
               data._meta.cache.lastSeen = nowIso;
               data._meta.cache.stableId = inserted ? inserted.id || null : null;
             }
+            // Clear only evidence older than this lookup. A concurrent correlation
+            // may have completed while VT was in flight and must survive.
+            await supabase.from('vt_ip_cache')
+              .update({ corr_confidence: null, corr_payload: {} })
+              .eq('ip', ioc)
+              .or(`corr_payload->>correlatedAt.is.null,corr_payload->>correlatedAt.lt.${requestStartedAt}`);
           } catch {
             // ignore DB errors (do not block VT response)
           }
@@ -343,9 +351,8 @@ module.exports = async function handler(req, res) {
         }
       }
 
-      // Cache domain/hash scans (Supabase) so the "Analisa Mendalam" deep-analysis
-      // page + seen-before badge work. Insert-only (no read short-circuit) so live
-      // detection stats stay fresh; the cached row is a point-in-time snapshot.
+      // Keep deep-analysis snapshots current without overwriting a concurrent
+      // correlation. Domain/hash requests still fetch live VT detection stats.
       if (status === 200 && data.data && (type === 'domain' || type === 'hash')) {
         const supabase = getSupabase();
         if (supabase) {
@@ -396,25 +403,27 @@ module.exports = async function handler(req, res) {
           const nowIso = new Date().toISOString();
           const vtStats = { malicious, suspicious, total, undetected: lastStats.undetected || 0 };
           try {
-            if (!existing) {
-              const { data: inserted } = await supabase
-                .from('vt_ioc_cache')
-                .insert({
-                  ioc,
-                  ioc_type: type,
-                  scan_count: 1,
-                  first_scanned_at: nowIso,
-                  last_scanned_at: nowIso,
-                  vt_verdict: vtVerdict,
-                  vt_stats: vtStats,
-                  vt_payload: buildVtCachePayload(type, attrs),
-                })
-                .select('id')
-                .maybeSingle();
-              data._meta.cache.scanCount = 1;
-              data._meta.cache.lastSeen = nowIso;
-              data._meta.cache.stableId = inserted ? inserted.id || null : null;
-            }
+            const { data: inserted } = await supabase
+              .from('vt_ioc_cache')
+              .upsert({
+                ioc,
+                ioc_type: type,
+                scan_count: Number(existing?.scan_count || 0) + 1,
+                first_scanned_at: existing?.first_scanned_at || nowIso,
+                last_scanned_at: nowIso,
+                vt_verdict: vtVerdict,
+                vt_stats: vtStats,
+                vt_payload: buildVtCachePayload(type, attrs),
+              }, { onConflict: 'ioc_type,ioc' })
+              .select('id')
+              .maybeSingle();
+            data._meta.cache.scanCount = Number(existing?.scan_count || 0) + 1;
+            data._meta.cache.lastSeen = nowIso;
+            data._meta.cache.stableId = inserted ? inserted.id || null : null;
+            await supabase.from('vt_ioc_cache')
+              .update({ corr_confidence: null, corr_payload: {} })
+              .eq('ioc_type', type).eq('ioc', ioc)
+              .or(`corr_payload->>correlatedAt.is.null,corr_payload->>correlatedAt.lt.${requestStartedAt}`);
           } catch {
             // ignore DB errors (do not block VT response)
           }
@@ -440,8 +449,9 @@ module.exports = async function handler(req, res) {
   // All keys failed: distinguish rate limit vs invalid keys vs access error
   if (badKeyCount === apiKeys.length) {
     logApiUsage(req, { service: 'VirusTotal', ioc_type: type, outcome: 'error' }).catch(() => {});
-    return res.status(401).json({
+    return res.status(503).json({
       error: {
+        code: 'VT_CREDENTIALS_INVALID',
         message: `All ${apiKeys.length} configured API key(s) are invalid or inactive. Check VT_API_KEY env vars.`,
       },
     });

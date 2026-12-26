@@ -4,8 +4,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
-const load = () => import(path.join(__dirname, '..', 'src', 'lib', 'redact.mjs'));
+const load = () => import(pathToFileURL(path.join(__dirname, '..', 'src', 'lib', 'redact.mjs')).href);
 
 const SALT = new Uint8Array(32).fill(7);
 

@@ -42,7 +42,7 @@ module.exports = async function handler(req, res) {
 
     query = query.select(`id, title, created_by, created_at, updated_at, ir_case_dev_scope!${deployEnv === 'dev' ? 'inner' : 'left'}(case_id)`, { count: 'exact' });
     if (deployEnv === 'prod') query = query.is('ir_case_dev_scope', null);
-    if (!isManager(req.auth)) query = query.eq('created_by', req.auth.username);
+    if (!isManager(req.auth)) query = query.eq('created_by_id', req.auth.userId);
     if (q) {
       const safeQ = sanitizeSearchTerm(q);
       if (safeQ) {
@@ -73,6 +73,7 @@ module.exports = async function handler(req, res) {
         title,
         description: String(r.description ?? '').trim(),
         created_by:  req.auth.username,
+        created_by_id: req.auth.userId,
       });
     }
 
@@ -115,7 +116,7 @@ module.exports = async function handler(req, res) {
         updated_at:  new Date().toISOString(),
       })
       .eq('id', id);
-    if (!isManager(req.auth)) updateQuery = updateQuery.eq('created_by', req.auth.username);
+    if (!isManager(req.auth)) updateQuery = updateQuery.eq('created_by_id', req.auth.userId);
     const { data, error } = await updateQuery
       .select('id, title, created_by, created_at, updated_at')
       .maybeSingle();
@@ -138,7 +139,7 @@ module.exports = async function handler(req, res) {
     if (scopeError) return serverError(res, scopeError, 'ir-cases scope');
     if (scope) return res.status(404).json({ error: 'Case not found.' });
     let deleteQuery = supabase.from('ir_cases').delete().eq('id', id);
-    if (!isManager(req.auth)) deleteQuery = deleteQuery.eq('created_by', req.auth.username);
+    if (!isManager(req.auth)) deleteQuery = deleteQuery.eq('created_by_id', req.auth.userId);
     const { error } = await deleteQuery;
     if (error) return serverError(res, error, 'ir-cases');
     return res.status(200).json({ ok: true });

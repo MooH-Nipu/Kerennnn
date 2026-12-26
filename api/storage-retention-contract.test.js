@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const ts = require('typescript');
 
 const root = path.resolve(__dirname, '..');
-const source = file => fs.readFileSync(path.join(root, file), 'utf8');
+const source = file => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 
 function loadHistoryParser() {
   const hook = source('src/hooks/useScanHistory.ts');

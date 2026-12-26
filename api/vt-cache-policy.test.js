@@ -1,7 +1,5 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 
 const vt = require('./vt');
 
@@ -26,9 +24,4 @@ test('cache freshness honors verdict-specific TTL boundaries', () => {
   assert.equal(vt.isFreshCacheRow(row('suspicious', 6), NOW), false);
   assert.equal(vt.isFreshCacheRow(row('malicious', 23.99), NOW), true);
   assert.equal(vt.isFreshCacheRow(row('malicious', 24), NOW), false);
-});
-
-test('live refresh updates existing row, increments sightings, and invalidates old correlation', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, 'vt.js'), 'utf8');
-  assert.match(source, /if \(existing\) \{[\s\S]*const nextScanCount = Number\(existing\.scan_count \|\| 0\) \+ 1;[\s\S]*\.update\(\{[\s\S]*scan_count: nextScanCount,[\s\S]*last_scanned_at: nowIso,[\s\S]*vt_verdict: vtVerdict,[\s\S]*corr_confidence: null,[\s\S]*corr_payload: \{\},[\s\S]*\.eq\('ip', ioc\)/);
 });

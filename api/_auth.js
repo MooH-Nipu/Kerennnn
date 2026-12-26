@@ -60,7 +60,7 @@ function positiveIntEnv(key, fallback) {
 }
 
 function getSessionTtlSeconds() {
-  return Math.max(60, positiveIntEnv('SESSION_TTL_MINUTES', 120)) * 60;
+  return positiveIntEnv('SESSION_TTL_MINUTES', 120) * 60;
 }
 
 function getSessionRefreshWindowSeconds() {
@@ -171,7 +171,7 @@ function requireAuth(req, res) {
   const ttl = getSessionTtlSeconds();
   if (ttl > 0 && exp - now <= getSessionRefreshWindowSeconds()) {
     const refreshed = makeSessionToken(
-      { userId: v.payload.userId, role: v.payload.role, username: v.payload.username, teamAccess: v.payload.teamAccess, abs: v.payload.abs },
+      { userId: v.payload.userId, role: v.payload.role, username: v.payload.username, teamAccess: v.payload.teamAccess, abs: v.payload.abs, ver: v.payload.ver },
       secret,
       ttl
     );

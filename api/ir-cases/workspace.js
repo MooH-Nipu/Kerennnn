@@ -8,8 +8,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const roles = ['admin', 'soc_lead', 'pac', 'charlie', 'l1', 'l2'];
 const statuses = ['open', 'investigating', 'contained', 'closed'];
 function canAccess(auth, row) {
-  // ponytail: legacy cases have creator username, no team column; add explicit case membership before team sharing.
-  return ['admin', 'soc_lead'].includes(auth.role) || row.created_by === auth.username;
+  return ['admin', 'soc_lead'].includes(auth.role) || Boolean(auth.userId && row.created_by_id === auth.userId);
 }
 function normalizeIoc(type, raw) {
   if (typeof raw !== 'string') return null;
@@ -51,7 +50,7 @@ module.exports = async function handler(req, res) {
   const { data: scope, error: scopeError } = await db.from('ir_case_dev_scope').select('case_id').eq('case_id', caseId).maybeSingle();
   if (scopeError) return serverError(res, scopeError, 'workspace scope');
   if (!scope) return res.status(404).json({ error: 'Case not found.' });
-  const { data: caseRow, error: caseError } = await db.from('ir_cases').select('id,title,description,created_by,created_at,updated_at,status').eq('id', caseId).maybeSingle();
+  const { data: caseRow, error: caseError } = await db.from('ir_cases').select('id,title,description,created_by,created_by_id,created_at,updated_at,status').eq('id', caseId).maybeSingle();
   if (caseError) return serverError(res, caseError, 'workspace case');
   if (!caseRow || !canAccess(req.auth, caseRow)) return res.status(404).json({ error: 'Case not found.' });
   if (req.method === 'GET') {
@@ -85,7 +84,7 @@ module.exports = async function handler(req, res) {
     return res.status(400).json({ error: 'Invalid payload.' });
   }
   if (!allowedKeys(body, ['id','status']) || !statuses.includes(body.status)) return res.status(400).json({ error: 'Invalid status.' });
-  const { error } = await db.rpc('ir_workspace_set_dev_status', { p_case_id: caseId, p_status: body.status, p_actor_id: req.auth.userId, p_creator_id: canAccess(req.auth, { created_by: '' }) ? null : req.auth.userId });
+  const { error } = await db.rpc('ir_workspace_set_dev_status', { p_case_id: caseId, p_status: body.status, p_actor_id: req.auth.userId, p_creator_id: ['admin', 'soc_lead'].includes(req.auth.role) ? null : req.auth.userId });
   if (error) return serverError(res, error, 'workspace status');
   return res.status(200).json({ ok: true, status: body.status });
 };

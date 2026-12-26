@@ -32,5 +32,11 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Install local browser QA runtime
+        run: npx playwright install --with-deps chromium
+
+      - name: Run local browser regressions
+        run: npx playwright test --config=playwright.local.config.ts
+
       - name: Validate browser QA suite discovery
         run: npx playwright test --list

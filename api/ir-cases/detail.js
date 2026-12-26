@@ -27,7 +27,7 @@ module.exports = async function handler(req, res) {
     .eq('id', id);
   query = query.select(`id, title, description, created_by, created_at, updated_at, ir_case_dev_scope!${deployEnv === 'dev' ? 'inner' : 'left'}(case_id)`);
   if (deployEnv === 'prod') query = query.is('ir_case_dev_scope', null);
-  if (!['admin', 'soc_lead'].includes(req.auth.role)) query = query.eq('created_by', req.auth.username);
+  if (!['admin', 'soc_lead'].includes(req.auth.role)) query = query.eq('created_by_id', req.auth.userId);
   const { data, error } = await query.maybeSingle();
 
   if (error) return serverError(res, error, 'ir-cases detail');

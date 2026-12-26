@@ -165,7 +165,6 @@ function reducer(state: VtScanState, action: Action): VtScanState {
 export function useVtScan() {
   const [state, dispatch] = useReducer(reducer, initial);
   const abortRef = useRef(false);
-  const cacheRef = useRef<Map<string, ScanItem['result']>>(new Map());
   // Shared rate-limit cooldown: when any VT request is 429'd, every worker waits
   // until this timestamp before its next call (VT free tier = 4 req/min per key).
   const pauseUntilRef = useRef(0);
@@ -223,11 +222,8 @@ export function useVtScan() {
       }
     }
 
-    // VT fetch with proactive pacing + reactive retry-on-429.
-    // Cache hits skip pacing entirely (zero VT calls for cached IPs).
+    // The server owns cache freshness; every new scan revalidates with it.
     async function fetchVt(ioc: string): Promise<ScanItem['result']> {
-      const hit = cacheRef.current.get(ioc);
-      if (hit) return hit;
       for (let attempt = 0; attempt <= VT_MAX_RETRIES; attempt++) {
         await awaitCooldown();
         if (abortRef.current) throw new Error('aborted');
@@ -242,7 +238,6 @@ export function useVtScan() {
 
         try {
           const res = await api.scan.vt(ioc) as unknown as ScanItem['result'];
-          cacheRef.current.set(ioc, res);
           return res;
         } catch (err) {
           const status = (err as { status?: number })?.status;

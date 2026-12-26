@@ -2,7 +2,7 @@
 const { TIPlugin } = require('./_base');
 const { getTrustFactor, kp } = require('./_helpers');
 const { httpGet } = require('../_http');
-const { getVtKeysForRequest, markVtKeyRateLimited, markVtKeyQuotaExceeded, shouldTryNextVtKey, isVtTemporaryRateLimit, isVtQuotaExceeded, isVtBadKey } = require('../_vtkeys');
+const { getVtKeysForRequest, hasVtDailyBudget, consumeVtDailyBudget, markVtKeyRateLimited, markVtKeyQuotaExceeded, shouldTryNextVtKey, isVtTemporaryRateLimit, isVtQuotaExceeded, isVtBadKey } = require('../_vtkeys');
 const { getSupabase } = require('../_supabase');
 const { isFreshCacheRow } = require('../_vt-cache-policy');
 
@@ -99,6 +99,10 @@ class VirusTotalPlugin extends TIPlugin {
     let quotaExceededCount = 0;
     let badKeyCount = 0;
     for (const key of keys) {
+      if (!hasVtDailyBudget()) {
+        return { source: 'VirusTotal', error: 'The shared daily VirusTotal quota is exhausted.' };
+      }
+      consumeVtDailyBudget();
       try {
         const { status, data } = await httpGet(url, {
           'x-apikey': key,

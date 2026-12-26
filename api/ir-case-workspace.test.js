@@ -15,7 +15,7 @@ let role = 'l1';
 let calls = [];
 function query(table) {
   calls.push({ table });
-  const q = { select: () => q, eq: () => q, order: () => q, range: () => Promise.resolve({ data: [] }), maybeSingle: () => Promise.resolve({ data: table === 'ir_case_dev_scope' ? (marked ? { case_id: ID } : null) : { id: ID, title: 'private', description: 'secret', status: 'open', created_by: owner } }), insert: value => { calls.push({ table, value }); return { select: () => ({ single: () => Promise.resolve({ data: value }) }) }; } };
+  const q = { select: () => q, eq: () => q, order: () => q, range: () => Promise.resolve({ data: [] }), maybeSingle: () => Promise.resolve({ data: table === 'ir_case_dev_scope' ? (marked ? { case_id: ID } : null) : { id: ID, title: 'private', description: 'secret', status: 'open', created_by: owner, created_by_id: owner === 'alice' ? '00000000-0000-4000-8000-000000000001' : '00000000-0000-4000-8000-000000000003' } }), insert: value => { calls.push({ table, value }); return { select: () => ({ single: () => Promise.resolve({ data: value }) }) }; } };
   return q;
 }
 supabase.getSupabase = () => ({ from: table => query(table), rpc: (name, args) => { calls.push({ name, args }); return Promise.resolve({}); } });
