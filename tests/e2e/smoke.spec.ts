@@ -1,5 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
-import { dismissUpdateToast, installEnvSession, stubTeamFilterReads } from './helpers';
+import { expect, type Page } from '@playwright/test';
+import { test, dismissUpdateToast, installEnvSession, stubTeamFilterReads } from './helpers';
 
 async function login(page: Page, username: string, password: string) {
   await page.goto('/');
@@ -87,7 +87,13 @@ test.describe('authenticated admin smoke', () => {
   test('hash-list upload scans only normalized SHA-256 indicators', async ({ page }) => {
     const hash = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
     const requested: string[] = [];
-    await page.route('**/api/vt?*', route => { requested.push(route.request().url()); return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { id: hash }, _meta: { cache: { fromCache: true } } }) }); });
+    await page.route('**/api/vt?*', route => {
+      if (new URL(route.request().url()).searchParams.get('health') === '1') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ availableKeys: 100 }) });
+      }
+      requested.push(route.request().url());
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { id: hash }, _meta: { cache: { fromCache: true } } }) });
+    });
     await page.route('**/api/correlate?*', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ confidence: 10, scoring: { confidence: 10 } }) }));
     await page.getByRole('button', { name: /^(IoC Scan|IOC Review)$/ }).click();
     await page.locator('input[type="file"]').setInputFiles({ name: 'hashes.txt', mimeType: 'text/plain', buffer: Buffer.from(`${hash}\n${hash.toUpperCase()}`) });

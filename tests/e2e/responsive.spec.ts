@@ -1,5 +1,5 @@
-import { test, expect } from '@playwright/test';
-import { expectNoHorizontalOverflow, installEnvSession } from './helpers';
+import { expect } from '@playwright/test';
+import { test, expectNoHorizontalOverflow, installEnvSession } from './helpers';
 
 test('narrow admin workflows remain usable without overflow', async ({ page, context, baseURL }) => {
   await installEnvSession(context, baseURL!, 'admin');

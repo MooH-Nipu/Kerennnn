@@ -1,4 +1,23 @@
-import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { test as base, expect, type BrowserContext, type Page } from '@playwright/test';
+
+// A full browser suite shares one source IP. Respect the application's request
+// budget so fast navigation checks do not turn into unrelated login failures.
+export const test = base.extend<{ serverRequestBudget: void }>({
+  serverRequestBudget: [async ({ request }, use) => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await request.get('/api/health');
+      const headers = response.headers();
+      const reset = Number(headers['x-ratelimit-reset']);
+      const remaining = Number(headers['x-ratelimit-remaining']);
+      if (!Number.isFinite(reset) || reset <= 0 || !Number.isFinite(remaining) || remaining >= 25) break;
+      const delay = Math.max(0, reset * 1000 - Date.now()) + 1000;
+      if (delay > 65_000) throw new Error('Server returned an invalid request-budget reset time.');
+      console.log(`Waiting ${Math.ceil(delay / 1000)}s for the server request budget.`);
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+    await use();
+  }, { auto: true, timeout: 90_000 }],
+});
 
 export async function login(page: Page, username: string, password: string) {
   await page.goto('/');

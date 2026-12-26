@@ -1,6 +1,6 @@
-import { test, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { expectNoHorizontalOverflow, installEnvSession, dismissUpdateToast } from './helpers';
+import { test, expectNoHorizontalOverflow, installEnvSession, dismissUpdateToast } from './helpers';
 
 const fortigate = '<45>date=2026-10-27 time=13:39:17 devname="xxx" devid="xxx" eventtime=xxx tz="+0800" logid="0000000020" type="traffic" subtype="forward" level="notice" vd="xxx" srcip=xxx srcname="xxx" srcport=39600 srcintf="xxx" srcintfrole="lan" dstip=xxx dstport=xxx dstintf="xxx" dstintfrole="xxx" srcuuid="xxx" dstuuid="xxx" srccountry="Reserved" dstcountry="Indonesia" sessionid=xxx proto=17 action="accept" policyid=36 policytype="policy" poluuid="xxx" policyname="xxx" service="udp/9253" trandisp="snat" transip=xxx transport=39600 appid=xxx app="xxx" appcat="xxx" apprisk="xxx" applist="default" duration=139 sentbyte=1440 rcvdbyte=0 sentpkt=20 rcvdpkt=0 vwlid=1 vwlquality="Seq_num(1 wan2 virtual-wan-link), alive, selected" vwlname="xxx" sentdelta=1440 rcvddelta=0 durationdelta=139 sentpktdelta=20 rcvdpktdelta=0 srchwvendor="Samsung" devtype="Phone" srcfamily="Galaxy" osname="Android" srchwversion="A" srcswversion="16" mastersrcmac="1a:35:53:12:e4:da" srcmac="1a:35:53:12:e4:da" srcserver=0';
 

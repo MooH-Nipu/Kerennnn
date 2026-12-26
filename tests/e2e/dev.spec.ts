@@ -1,5 +1,5 @@
-import { test, expect } from '@playwright/test';
-import { expectNoHorizontalOverflow, installEnvSession, installSession, login, requiredEnv, stubTeamFilterReads } from './helpers';
+import { expect } from '@playwright/test';
+import { test, expectNoHorizontalOverflow, installEnvSession, installSession, login, requiredEnv, stubTeamFilterReads } from './helpers';
 
 const password = () => requiredEnv('E2E_AUTO_PASSWORD');
 
