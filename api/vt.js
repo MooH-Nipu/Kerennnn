@@ -125,7 +125,7 @@ module.exports = async function handler(req, res) {
           .eq('ip', ioc)
           .maybeSingle();
 
-        if (cached?.vt_payload?.last_analysis_stats && isFreshCacheRow(cached)) {
+        if (cached?.vt_payload?.last_analysis_stats && Object.keys(cached.vt_payload.last_analysis_stats).length > 0 && isFreshCacheRow(cached)) {
           return res.status(200).json({
             data: { attributes: cached.vt_payload },
             _meta: {
@@ -261,7 +261,7 @@ module.exports = async function handler(req, res) {
           try {
             const { data: row } = await supabase
               .from('vt_ip_cache')
-              .select('id,ip,scan_count,last_scanned_at,first_scanned_at')
+              .select('id,ip,scan_count,last_scanned_at,first_scanned_at,corr_payload')
               .eq('ip', ioc)
               .maybeSingle();
             existing = row || null;

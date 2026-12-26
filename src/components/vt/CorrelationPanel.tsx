@@ -1,22 +1,15 @@
 import { useState, useEffect } from 'react';
-import { confClass, confLabel } from '../../lib/ioc';
+import { confClass, operationalVerdict } from '../../lib/ioc';
 import { Spinner } from '../shared/Spinner';
-import type { RiskFactor, RiskSeverity } from '../../types/vt';
+import type { RiskFactor, RiskSeverity, IocType, CorrelationScoring, CorrelationSource } from '../../types/vt';
 
-interface Source {
-  source: string;
-  verdict?: string;
-  skipped?: boolean;
-  error?: string;
-  detail?: string;
-  weight?: number;
-  score?: number;
-  meta?: Record<string, string | number>;
-}
+type Source = CorrelationSource;
 
 interface CorrData {
+  type?: IocType;
   confidence: number;
   verdict?: string;
+  scoring?: CorrelationScoring;
   sources?: Source[];
   riskFactors?: RiskFactor[];
   baselineConfidence?: number | null;
@@ -37,9 +30,10 @@ interface Props {
 }
 
 function sourceVerdict(s: Source): string {
-  if (s.verdict) return s.verdict;
   if (s.skipped) return 'skipped';
   if (s.error)   return 'error';
+  if (s.verdict === 'clean' && ['AlienVault OTX', 'Abuse.ch'].includes(s.source) && s.score === 0) return 'no_hit';
+  if (s.verdict) return s.verdict;
   // Context sources (e.g. Enrichment / RDAP+GeoIP) have data but no verdict.
   if (s.meta && Object.keys(s.meta).length > 0) return 'context';
   return 'unknown';
@@ -85,7 +79,7 @@ export function CorrelationPanel({ loading, data }: Props) {
   }
 
   const cls = confClass(data.confidence);
-  const label = confLabel(data.confidence);
+  const label = data.verdict === 'PRIVATE' ? 'PRIVATE' : operationalVerdict({ label: 'UNKNOWN', cls: 'verdict-unknown' }, data.confidence, data.sources, data.verdict, data.type).label;
   const barColor =
     data.confidence >= 70 ? 'var(--red)' :
     data.confidence >= 40 ? 'var(--orange)' :
@@ -97,7 +91,7 @@ export function CorrelationPanel({ loading, data }: Props) {
       <div className="corr-header">
         <span className="corr-title">Threat Intelligence</span>
         <span className={`corr-badge ${cls}`}>{label}</span>
-        {data.confidence > 0 && <span className="corr-score">{data.confidence}%</span>}
+        <span className="corr-score" title="Auxiliary policy risk score, not a probability; positive VT evidence can raise the verdict">Risk score {data.confidence}/100</span>
       </div>
 
       {data.confidence > 0 && <div className="corr-bar-bg">
@@ -106,6 +100,10 @@ export function CorrelationPanel({ loading, data }: Props) {
           style={{ width: `${Math.min(data.confidence, 100)}%`, background: barColor }}
         />
       </div>}
+
+      {data.scoring?.coverage?.warnings.map(warning => (
+        <div className="corr-coverage" role="note" key={warning}>{warning}</div>
+      ))}
 
       {data.riskFactors && data.riskFactors.length > 0 && (
         <div className="risk-factors-section">
@@ -148,7 +146,7 @@ export function CorrelationPanel({ loading, data }: Props) {
               }
               <span className="source-name">{src.source}</span>
               <span className={`source-verdict sv-${verdict.toLowerCase().replace(/[^a-z]/g, '_')}`}>
-                {verdict.toUpperCase()}
+                {verdict === 'lowrisk' ? 'LOW RISK' : verdict === 'no_hit' ? 'NO HIT' : verdict.toUpperCase()}
               </span>
             </div>
             {expanded && hasMeta && (
@@ -176,6 +174,28 @@ export function CorrelationPanel({ loading, data }: Props) {
                   </div>
                 ))}
               </div>
+            )}
+            {src.source === 'AbuseIPDB' && !src.error && !src.skipped && (
+              <details className="abuse-comments">
+                <summary>AbuseIPDB comments{src.reports ? ` (${src.reports.length})` : ''}</summary>
+                <p className="abuse-comments-note">Community reports · last 90 days · context only, no extra score.</p>
+                {!src.reports ? (
+                  <p>Comments unavailable in this result. Run a fresh scan after the cache expires.</p>
+                ) : src.reports.length === 0 ? (
+                  <p>{Number(src.meta?.['Total Reports']) > 0 ? 'No comment text returned by AbuseIPDB.' : 'No reports returned by AbuseIPDB for the last 90 days.'}</p>
+                ) : (
+                  <ol>
+                    {src.reports.map((report, index) => (
+                      <li key={index}>
+                        {report.reportedAt ? <time dateTime={report.reportedAt}>{report.reportedAt.slice(0, 10)}</time> : <span>Date unavailable</span>}
+                        <p className="abuse-comment-text">{report.comment}</p>
+                        {report.truncated && <span className="abuse-comments-note">Comment shortened to 2000 characters.</span>}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {src.reportsTruncated && <p className="abuse-comments-note">Showing a limited sample of recent comments, not every report.</p>}
+              </details>
             )}
             {src.detail && !expanded && (
               <div className="source-detail">{src.detail}</div>

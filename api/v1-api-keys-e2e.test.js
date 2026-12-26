@@ -106,7 +106,7 @@ test('two keys coexist, authenticate separately, and revoke independently', asyn
   const scanA = fakeRes();
   await scanHandler(fakeReq({ method: 'POST', headers: { authorization: `Bearer ${a.secret}` }, body: { iocs: ['8.8.8.8'] } }), scanA);
   assert.equal(scanA.statusCode, 200);
-  assert.equal(scanA.body.results[0].verdict, 'HIGH RISK');
+  assert.equal(scanA.body.results[0].verdict, 'MALICIOUS');
 
   const scanB = fakeRes();
   await scanHandler(fakeReq({ method: 'POST', headers: { authorization: `Bearer ${b.secret}` }, body: { iocs: ['8.8.8.8'] } }), scanB);

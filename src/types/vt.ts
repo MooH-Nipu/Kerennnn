@@ -64,6 +64,12 @@ export interface VtResult {
   error?: string;
 }
 
+export interface AbuseIPDBReport {
+  comment: string;
+  reportedAt: string | null;
+  truncated: boolean;
+}
+
 export interface CorrelationSource {
   source: string;
   verdict?: string;
@@ -74,6 +80,8 @@ export interface CorrelationSource {
   skipped?: boolean;
   error?: string;
   link?: string;
+  reports?: AbuseIPDBReport[];
+  reportsTruncated?: boolean;
 }
 
 export type RiskSeverity = 'high' | 'med' | 'low';
@@ -87,13 +95,27 @@ export interface RiskFactor {
 }
 
 export interface CorrelationResult {
+  type?: IocType;
   confidence: number;
-  verdict?: string;       // not included in correlate.js response; derived client-side via confToVerdict
+  verdict?: string;
+  scoring?: CorrelationScoring;
   sources: CorrelationSource[];
   riskFactors?: RiskFactor[];
   baselineConfidence?: number | null;
   floor?: number;
   bonus?: number;
+}
+
+export interface CorrelationScoring {
+  version: number;
+  scoreKind?: string;
+  coverage?: {
+    vt: string;
+    evidenceSources: string[];
+    singleSource: boolean;
+    conflict: boolean;
+    warnings: string[];
+  };
 }
 
 export interface ScanItem {

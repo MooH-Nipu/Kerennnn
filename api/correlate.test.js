@@ -113,7 +113,7 @@ describe('cached correlation completeness', () => {
   });
 
   test('correlation with successful current-version sources can be reused', () => {
-    const payload = { scoring: { version: 4 }, sources: [
+    const payload = { scoring: { version: 6 }, sources: [
       { source: 'VirusTotal', verdict: 'clean' },
       { source: 'AbuseIPDB', verdict: 'clean' },
     ] };
@@ -121,6 +121,7 @@ describe('cached correlation completeness', () => {
   });
 
   test('legacy correlation is refreshed after verdict methodology changes', () => {
+    assert.equal(isCompleteCorrelationPayload({ scoring: { version: 6, coverage: { vt: 'unavailable' } }, sources: [{ source: 'AbuseIPDB', verdict: 'malicious', score: 100 }] }), false);
     const payload = { sources: [
       { source: 'VirusTotal', verdict: 'suspicious' },
       { source: 'AbuseIPDB', verdict: 'clean' },
@@ -167,7 +168,7 @@ describe('collectRiskFactors', () => {
     const f = collectRiskFactors(results).find((x) => x.type === 'many_reports');
     assert.ok(f);
     assert.equal(f.severity, 'high');
-    assert.equal(f.bonus, 15);
+    assert.equal(f.bonus, 0);
   });
 
   test('Enrichment: freshly registered (<30d) yields a high new_registration factor', () => {
@@ -563,7 +564,7 @@ describe('applyTypeWeights', () => {
 describe('calculateOptimizedConfidence', () => {
   const maliciousResults = [
     { source: 'VirusTotal', verdict: 'malicious', weight: 0.30, skipped: false, error: null, meta: {} },
-    { source: 'AbuseIPDB', verdict: 'malicious', weight: 0.20, skipped: false, error: null, meta: {} },
+    { source: 'AbuseIPDB', verdict: 'malicious', score: 100, weight: 0.20, skipped: false, error: null, meta: {} },
     { source: 'Abuse.ch', verdict: 'malicious', weight: 0.20, skipped: false, error: null, meta: {} },
   ];
 
@@ -673,7 +674,7 @@ describe('optimized vs legacy comparison', () => {
   test('multi-source malicious: optimized is high-confidence with corroboration', () => {
     const results = [
       { source: 'VirusTotal', verdict: 'malicious', weight: 0.30, skipped: false, error: null, meta: {} },
-      { source: 'AbuseIPDB', verdict: 'malicious', weight: 0.20, skipped: false, error: null, meta: {} },
+      { source: 'AbuseIPDB', verdict: 'malicious', score: 100, weight: 0.20, skipped: false, error: null, meta: {} },
       { source: 'Abuse.ch', verdict: 'malicious', weight: 0.20, skipped: false, error: null, meta: {} },
     ];
     const factors = collectRiskFactors(results);
@@ -682,13 +683,15 @@ describe('optimized vs legacy comparison', () => {
     assert.ok(optimized.corroboration >= 15, 'should have corroboration bonus');
   });
 
-  test('single source: optimized caps at 50 (more conservative)', () => {
+  test('single VT positive follows malicious policy with thin coverage', () => {
     const results = [
       { source: 'VirusTotal', verdict: 'malicious', weight: 0.30, skipped: false, error: null, meta: { Malicious: 10, 'Total Engines': 90 } },
     ];
     const factors = collectRiskFactors(results);
     const optimized = calculateOptimizedConfidence(results, factors, { iocType: 'ip' });
-    assert.ok(optimized.confidence <= 50, `single source should cap at 50, got ${optimized.confidence}`);
+    assert.equal(optimized.verdict, 'MALICIOUS');
+    assert.ok(optimized.confidence >= 70);
+    assert.equal(optimized.coverage.singleSource, true);
   });
 
   test('all clean: both return low confidence', () => {

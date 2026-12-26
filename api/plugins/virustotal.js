@@ -34,6 +34,7 @@ function buildVtResult(stats, ioc, type, reputation) {
     meta: {
       Malicious: mal,
       Suspicious: sus,
+      Harmless: s.harmless || 0,
       Undetected: s.undetected || 0,
       'Total Engines': total,
       'Detection %': score + '%',

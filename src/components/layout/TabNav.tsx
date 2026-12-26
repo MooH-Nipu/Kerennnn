@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import type { Role, Team } from '../../types/api';
 import type { TabId } from '../../lib/permissions';
-import { TAB_ACCESS } from '../../lib/permissions';
+import { TAB_ACCESS, canViewReporting } from '../../lib/permissions';
 import { DEFAULT_NAV_LAYOUT, type NavGroup, type TabSectionId } from '../../hooks/useTabPrefs';
 
 export interface TabDef {
@@ -29,7 +29,7 @@ export const ALL_TABS: TabDef[] = [
   { id: 'ioc-scan', label: 'IoC Scan', icon: <Icon><circle cx="12" cy="12" r="3"/><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/></Icon> },
   { id: 'history', label: 'History', icon: <Icon><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></Icon> },
   { id: 'pac-filter', label: 'Team Filter', icon: <Icon><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></Icon> },
-  { id: 'daily-eod', label: 'Daily EOD', icon: <Icon><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></Icon> },
+  { id: 'daily-eod', label: 'Reporting', icon: <Icon><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></Icon> },
   { id: 'admin-users', label: 'Users', icon: <Icon><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></Icon> },
   { id: 'admin-logs', label: 'Logs', icon: <Icon><path d="M15 12h-5M15 8h-5M19 17V5a2 2 0 0 0-2-2H4"/></Icon> },
   { id: 'ir-manager', label: 'IR Manager', icon: <Icon><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/></Icon> },
@@ -44,6 +44,7 @@ export const ALL_TABS: TabDef[] = [
 
 export function isTabVisible(tab: TabDef, role: Role, allowedTeams: Team[] = []): boolean {
   if (tab.id === 'pac-filter') return allowedTeams.length > 0;
+  if (tab.id === 'daily-eod') return canViewReporting(role, allowedTeams);
   const allowed = TAB_ACCESS[tab.id];
   return allowed === null || (allowed as Role[]).includes(role);
 }

@@ -54,7 +54,7 @@ test('a second scan replaces the previous VT result with current server evidence
   const state = await stubApp(page);
   await page.goto('/');
   await scan(page);
-  await expect(page.locator('.verdict', { hasText: 'CLEAN' })).toBeVisible();
+  await expect(page.locator('.verdict', { hasText: 'MALICIOUS' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Scan 1', exact: true }).click();
   await expect.poll(() => state.vtCalls).toBe(2);
   await expect(page.locator('.verdict', { hasText: 'MALICIOUS' })).toBeVisible();

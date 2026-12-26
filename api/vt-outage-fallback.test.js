@@ -28,12 +28,43 @@ test('VT failure is non-fatal and correlation still runs', () => {
   assert.doesNotMatch(hook, /let vtFailed/);
 });
 
-test('IP country falls back to successful Enrichment metadata when VT has none', () => {
+test('IP country falls back to Enrichment then AbuseIPDB metadata when VT has none', () => {
+  const ioc = source('src/lib/ioc.ts');
   const hook = source('src/hooks/useVtScan.ts');
-  assert.match(hook, /Enrichment/);
-  assert.match(hook, /RIR Country/);
-  assert.match(hook, /^\s*if \(\/\^\[A-Z\]\{2\}\$\//m);
-  assert.match(hook, /const vtCountry = typeof attrs\?\.country === 'string'/);
+  const card = source('src/components/vt/VtCard.tsx');
+  const detail = source('src/pages/ResultPage.tsx');
+
+  // One shared resolver owns the precedence; the three screens just call it.
+  assert.match(ioc, /const COUNTRY_FALLBACK_SOURCES = \['Enrichment', 'AbuseIPDB'\]/);
+  assert.match(ioc, /export function resolveCountry\(vtCountry: unknown, sources: CountrySource\[\] = \[\]\): string/);
+  assert.match(hook, /return resolveCountry\(attrs\?\.country, item\.correlation\?\.sources\)/);
+  assert.match(card, /const country = resolveCountry\(a\.country, item\.correlation\?\.sources\)/);
+  assert.match(detail, /resolveCountry\(vtAttrs\.country, corr\?\.sources\)/);
+  // No screen-local copies of the fallback chain left behind.
+  assert.doesNotMatch(hook, /enrichmentCountry/);
+  assert.doesNotMatch(card, /enrichmentCountry/);
+});
+
+test('resolveCountry prefers VT, then Enrichment, then AbuseIPDB and skips failed sources', () => {
+  const ioc = source('src/lib/ioc.ts');
+  const match = ioc.match(/export interface CountrySource[\s\S]*?\nexport function resolveCountry[\s\S]*?\n}/);
+  assert.ok(match, 'resolveCountry block missing');
+  const js = require('typescript').transpileModule(match[0], {
+    compilerOptions: { module: require('typescript').ModuleKind.CommonJS, target: require('typescript').ScriptTarget.ES2020 },
+  }).outputText;
+  const module = { exports: {} };
+  require('node:vm').runInNewContext(js, { module, exports: module.exports });
+  const { resolveCountry } = module.exports;
+
+  const abuse = { source: 'AbuseIPDB', meta: { Country: 'ID' } };
+  const enrich = { source: 'Enrichment', meta: { Country: 'nl' } };
+
+  assert.equal(resolveCountry('US', [enrich, abuse]), 'US');          // VT wins
+  assert.equal(resolveCountry(undefined, [enrich, abuse]), 'NL');    // then Enrichment
+  assert.equal(resolveCountry('', [abuse]), 'ID');                   // AbuseIPDB when VT is exhausted
+  assert.equal(resolveCountry(null, [{ ...abuse, error: '429' }]), ''); // error rows ignored
+  assert.equal(resolveCountry(null, [{ source: 'AbuseIPDB', meta: { Country: '—' } }]), '');
+  assert.equal(resolveCountry(null, []), '');
 });
 
 test('VtCard surfaces a provider error instead of believable zero values', () => {
@@ -54,11 +85,4 @@ test('VtCard surfaces a provider error instead of believable zero values', () =>
   // Errored items still render an IP/hash/domain card (with the notice) rather
   // than falling through to the generic error card.
   assert.match(card, /const providerError = item\.error[\s\S]{0,200}if \(item\.type === 'ip'\)/);
-});
-
-test('IP card reads Enrichment country with the same precedence as the hook', () => {
-  const card = source('src/components/vt/VtCard.tsx');
-  assert.match(card, /source\.source === 'Enrichment' && !source\.error && !source\.skipped/);
-  assert.match(card, /source\.meta\?\.Country \?\? source\.meta\?\.\['RIR Country'\]/);
-  assert.match(card, /const country = String\(a\.country \?\? enrichmentCountry \?\? ''\)/);
 });

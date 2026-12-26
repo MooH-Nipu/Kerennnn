@@ -31,7 +31,7 @@ test('merges VT stats with every correlation source verdict', async () => {
   assert.equal(out.results.length, 1);
   const r = out.results[0];
   assert.equal(r.ioc, '8.8.8.8');
-  assert.equal(r.verdict, 'HIGH RISK');
+  assert.equal(r.verdict, 'MALICIOUS');
   assert.equal(r.confidence, 78);
   assert.equal(r.vt.verdict, 'MALICIOUS');
   assert.equal(r.vt.total, 71);

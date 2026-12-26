@@ -2003,8 +2003,10 @@ body { padding: 0; }
 
 .sv-malicious  { color: var(--red); }
 .sv-suspicious { color: var(--yellow); }
+.sv-lowrisk { color: var(--orange); }
+.corr-coverage { color: var(--text-secondary); font-size: 0.75rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
 .sv-clean      { color: var(--green); }
-.sv-skipped, .sv-error, .sv-unknown { color: var(--text-muted, #8b9dab); }
+.sv-skipped, .sv-error, .sv-unknown, .sv-no_hit { color: var(--text-muted, #8b9dab); }
 .sv-context { color: var(--cyan); }
 
 .source-detail {
@@ -2825,6 +2827,22 @@ body { padding: 0; }
   grid-template-columns: repeat(4, 1fr);
   gap: 0.75rem;
   margin-bottom: 1rem;
+}
+
+.eod-group__title {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+.eod-divider {
+  border: 0;
+  border-top: 1px solid currentColor;
+  opacity: 0.15;
+  margin: 0.5rem 0 1.25rem;
 }
 
 @media (max-width: 900px) { .eod-slots { grid-template-columns: repeat(2, 1fr); } }

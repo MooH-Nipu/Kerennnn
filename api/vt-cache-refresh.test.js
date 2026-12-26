@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { fakeRes } = require('./_testkit');
 
-async function scenario({ ioc = '8.8.8.8', existing = true, concurrent = false, correlateFirst = true }) {
+async function scenario({ ioc = '8.8.8.8', existing = true, concurrent = false, correlateFirst = true, correlationOnly = false }) {
   const type = /^\d+\./.test(ioc) ? 'ip' : 'domain';
   const tableName = type === 'ip' ? 'vt_ip_cache' : 'vt_ioc_cache';
   let row = existing ? {
@@ -13,6 +13,11 @@ async function scenario({ ioc = '8.8.8.8', existing = true, concurrent = false, 
     last_scanned_at: new Date(Date.now() - 7200000).toISOString(),
     corr_payload: { correlatedAt: new Date(Date.now() - 7200000).toISOString() }, corr_confidence: 0,
   } : null;
+  if (correlationOnly) {
+    row.vt_payload = {};
+    row.last_scanned_at = new Date().toISOString();
+    row.vt_verdict = null;
+  }
   const db = { from(table) {
     assert.equal(table, tableName);
     let action = 'select'; let payload; let predicate;
@@ -82,6 +87,11 @@ test('VT refresh replaces stale evidence and invalidates an older correlation', 
   const row = await scenario({});
   assert.deepEqual(row.corr_payload, {});
   assert.equal(row.corr_confidence, null);
+});
+
+test('a fresh correlation-only row does not masquerade as a VT cache hit', async () => {
+  const row = await scenario({ correlationOnly: true });
+  assert.equal(row.vt_payload.last_analysis_stats.malicious, 12);
 });
 
 for (const ioc of ['8.8.8.8', 'example.com']) {
